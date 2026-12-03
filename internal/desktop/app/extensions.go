@@ -16,6 +16,7 @@ import (
 	"mypack.dev/mypack/internal/desktop/kit"
 	"mypack.dev/mypack/internal/desktop/kit/icons"
 	"mypack.dev/mypack/runtime/userscript"
+	"mypack.dev/mypack/runtime/webext"
 )
 
 // Extensions: userscripts every app runs (runtime/userscript). The page
@@ -56,6 +57,11 @@ type extReview struct {
 	busy      bool
 	err       string
 	update    bool // replaces an installed copy
+	// Set for an unpacked browser extension (runtime/webext): its files
+	// come from the folder, and warnings name what does not run.
+	fetch    userscript.Fetcher
+	folder   string
+	warnings []string
 }
 
 func (a *App) extStore() userscript.Store { return userscript.Store{Dir: userscript.Dir()} }
@@ -184,13 +190,37 @@ func (a *App) chooseScriptFile() {
 	}()
 }
 
+// chooseExtensionFolder converts an unpacked browser extension to a
+// userscript and opens the review sheet with what does not run.
+func (a *App) chooseExtensionFolder() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: T("ext.folder.title"),
+			ButtonLabel: T("ext.file.button"), Directory: true})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		p, err := webext.Convert(paths[0])
+		a.win.Update(func() {
+			if err != nil {
+				a.toast(T("ext.folder.failed"), err.Error(), 2)
+				return
+			}
+			a.openReview(p.Script, "", "", false)
+			if a.ext.review.open {
+				a.ext.review.fetch, a.ext.review.folder, a.ext.review.warnings = p.Fetcher(), paths[0], p.Warnings
+			}
+			a.bump()
+		})
+	}()
+}
+
 func (a *App) installReviewed() {
 	r := &a.ext.review
 	r.busy, r.err = true, ""
 	a.bump()
-	src, sourceURL, sha := r.src, r.sourceURL, r.sha
+	src, sourceURL, sha, fetch := r.src, r.sourceURL, r.sha, r.fetch
 	go func() {
-		e, _, err := a.extStore().Install(context.Background(), src, userscript.InstallOptions{SourceURL: sourceURL, SHA256: sha})
+		e, _, err := a.extStore().Install(context.Background(), src, userscript.InstallOptions{SourceURL: sourceURL, SHA256: sha, Fetch: fetch})
 		if a.win == nil {
 			return
 		}
@@ -325,7 +355,13 @@ func (a *App) extReviewSheet() {
 			if r.sourceURL != "" {
 				rows = append(rows, [2]string{T("ext.review.source"), r.sourceURL})
 			}
+			if r.folder != "" {
+				rows = append(rows, [2]string{T("ext.review.source"), r.folder})
+			}
 			kit.KeyValues(rows, nil)
+			if len(r.warnings) > 0 {
+				kit.Note(icons.Warning, T("ext.review.notSupported")+"\n• "+strings.Join(r.warnings, "\n• "), kit.ToneWarning)
+			}
 			ui.Text(T("ext.review.pageAccess")).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.LineHeight(1.4))
 			if r.err != "" {
 				kit.Note(icons.Error, r.err, kit.ToneDanger)

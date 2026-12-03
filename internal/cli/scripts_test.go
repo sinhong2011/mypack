@@ -55,3 +55,23 @@ func TestScriptsCommands(t *testing.T) {
 		t.Fatalf("missing file: %d", code)
 	}
 }
+
+func TestScriptsInstallExtensionFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(userscript.EnvDir, filepath.Join(dir, "store"))
+	f := newFake()
+	ext := filepath.Join("..", "..", "runtime", "webext", "testdata", "sample")
+	code, out, _ := run(t, f, "scripts", "install", ext)
+	if code != ExitOK || !strings.Contains(out, "installed Sample Highlighter 1.2.0") || !strings.Contains(out, "not supported: The background script") {
+		t.Fatalf("install: %d %s", code, out)
+	}
+	ix, _ := scriptsStore().Read()
+	if len(ix.Scripts) != 1 || len(ix.Scripts[0].Resources) != 1 {
+		t.Fatalf("index = %+v", ix)
+	}
+	empty := filepath.Join(dir, "empty")
+	_ = os.MkdirAll(empty, 0o755)
+	if code, _, _ = run(t, f, "scripts", "install", empty); code != ExitValidation {
+		t.Fatalf("folder without manifest: %d", code)
+	}
+}

@@ -377,6 +377,14 @@ func (a *App) extAddSheet() {
 					a.chooseScriptFile()
 				})
 			})
+			kit.SettingIconRow(icons.Puzzle, p.Accent, T("ext.add.folder.title"), T("ext.add.folder.desc"), func() {
+				kit.Button(T("ext.add.folder"), kit.ButtonOpts{Size: design.ControlSM}).Key("folder").OnClick(func() {
+					a.ext.adding = false
+					open.Set(false)
+					a.bump()
+					a.chooseExtensionFolder()
+				})
+			})
 			kit.SettingIconRow(icons.Code, p.Accent, T("ext.add.new.title"), T("ext.add.new.desc"), func() {
 				kit.Button(T("ext.add.new"), kit.ButtonOpts{Size: design.ControlSM}).Key("new").OnClick(func() {
 					a.ext.adding = false

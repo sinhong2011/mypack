@@ -165,6 +165,14 @@ off in MyPack, not chosen for this app, running now. A "Run in this app" switch 
 `<profile>/extensions.json` (`runtime/app/ext_settings.go`). The runtime never writes the shared store. Pages load
 extensions at launch, so a change offers Restart App.
 
+### Unpacked browser extensions (Builder only)
+
+`mypack scripts install <folder>` and Extensions → Add → From an extension folder take an unpacked Chrome/Edge
+extension (a folder with `manifest.json`, Manifest V2 or V3). `runtime/webext` converts its `content_scripts` into one
+generated userscript, which the store installs as any other script, so no runtime change is needed (1.0.12+). The
+review sheet lists what does not run. Details, limits and the macOS Safari Web Extension plan:
+[docs/webextensions.md](docs/webextensions.md).
+
 ## Runtimes from source (development)
 
 `MYPACK_DEV_RUNTIME=1` (or a path to a MyPack checkout) makes the runtime manager build every runtime for this

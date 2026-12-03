@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mypack.dev/mypack/runtime/webext"
 	"net/url"
 	"os"
 	"strings"
@@ -16,7 +17,7 @@ import (
 func scriptsStore() userscript.Store { return userscript.Store{Dir: userscript.Dir()} }
 
 const scriptsUsage = `usage: mypack scripts list
-       mypack scripts install <url|file.user.js> [--app IDENTIFIER]...
+       mypack scripts install <url|file.user.js|extension-folder> [--app IDENTIFIER]...
        mypack scripts update <id>
        mypack scripts remove <id>
        mypack scripts enable|disable <id>
@@ -150,12 +151,26 @@ func (a *app) cmdScripts(args []string) int {
 func (a *app) installScript(ctx context.Context, st userscript.Store, src string, apps multiFlag, asJSON bool) int {
 	var data []byte
 	var sourceURL string
+	var fetch userscript.Fetcher
+	var warnings []string
 	if u, err := url.Parse(src); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 		b, _, err := userscript.HTTPFetcher(nil)(ctx, src)
 		if err != nil {
 			return a.fail(&domain.Error{Code: "NETWORK_ERROR", Message: err.Error()}, asJSON, nil)
 		}
 		data, sourceURL = b, src
+	} else if fi, err := os.Stat(src); err == nil && fi.IsDir() {
+		// An unpacked browser extension: its content scripts become one
+		// generated userscript (runtime/webext).
+		if !webext.IsExtensionDir(src) {
+			return a.fail(&domain.Error{Code: "INVALID_INPUT", Message: src + " has no manifest.json.",
+				Remediation: "Give a userscript file or the folder of an unpacked extension."}, asJSON, nil)
+		}
+		p, err := webext.Convert(src)
+		if err != nil {
+			return a.fail(&domain.Error{Code: "INVALID_INPUT", Message: err.Error()}, asJSON, nil)
+		}
+		data, fetch, warnings = p.Script, p.Fetcher(), p.Warnings
 	} else {
 		b, err := os.ReadFile(src)
 		if err != nil {
@@ -167,12 +182,16 @@ func (a *app) installScript(ctx context.Context, st userscript.Store, src string
 	if len(apps) > 0 {
 		scope = apps
 	}
-	e, m, err := st.Install(ctx, data, userscript.InstallOptions{SourceURL: sourceURL, Apps: scope})
+	e, m, err := st.Install(ctx, data, userscript.InstallOptions{SourceURL: sourceURL, Apps: scope, Fetch: fetch})
 	if err != nil {
 		return a.fail(&domain.Error{Code: "INVALID_INPUT", Message: err.Error()}, asJSON, nil)
 	}
 	if asJSON {
-		a.okJSON(map[string]any{"script": e, "meta": m})
+		out := map[string]any{"script": e, "meta": m}
+		if fetch != nil {
+			out["warnings"] = warnings
+		}
+		a.okJSON(out)
 		return ExitOK
 	}
 	fmt.Fprintf(a.out, "installed %s %s as %s (%s)\n", e.Name, e.Version, e.ID, describeScope(e))
@@ -185,6 +204,9 @@ func (a *app) installScript(ctx context.Context, st userscript.Store, src string
 			c = "the page's own site only"
 		}
 		fmt.Fprintf(a.out, "  can make requests to: %s\n", c)
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(a.out, "  not supported: %s\n", w)
 	}
 	fmt.Fprintln(a.errw, "mypack: apps with runtime 1.0.12 or later run it the next time they start")
 	return ExitOK
