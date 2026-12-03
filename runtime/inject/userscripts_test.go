@@ -23,9 +23,14 @@ func TestUserScriptsEscaping(t *testing.T) {
 
 // usHarness runs the dispatcher in a fake page. window.mygo.call answers the
 // bridge methods; the scripts write what they saw to `seen`.
+//
+// Document-idle scripts are scheduled with setTimeout(0). A fixed short wait
+// can dump before they run (seen on Windows CI), so the harness polls until
+// the keys in argv[4] appear on seen, or 2s have passed.
 const usHarness = `
 const fs = require('fs');
-const [,, scriptPath, href] = process.argv;
+const [,, scriptPath, href, waitSpec] = process.argv;
+const waitKeys = String(waitSpec || '').split(',').filter(Boolean);
 const calls = [];
 const store = { tokA: { n: 1, obj: { a: [1, 2] } } };
 global.window = global;
@@ -44,9 +49,17 @@ global.mygo = { call(method, ...args) {
   }
 } };
 eval(fs.readFileSync(scriptPath, 'utf8'));
-setTimeout(() => {
+function dump() {
   console.log(JSON.stringify({ seen: global.seen, styles: global.styles, calls }));
-}, 50);
+}
+function ready() {
+  return waitKeys.every(function (k) { return Object.prototype.hasOwnProperty.call(global.seen, k); });
+}
+var deadline = Date.now() + 2000;
+(function poll() {
+  if (ready() || Date.now() >= deadline) { dump(); return; }
+  setTimeout(poll, 10);
+})();
 `
 
 func TestUserScriptsRunInNode(t *testing.T) {
@@ -76,14 +89,14 @@ seen.res = GM_getResourceText('r');
 	_ = os.WriteFile(harness, []byte(usHarness), 0o644)
 	_ = os.WriteFile(script, []byte(Build(Options{UserScripts: scripts})), 0o644)
 
-	run := func(href string) string {
-		out, err := exec.Command(node, harness, script, href).CombinedOutput()
+	run := func(href, waitFor string) string {
+		out, err := exec.Command(node, harness, script, href, waitFor).CombinedOutput()
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
 		return string(out)
 	}
-	out := run("https://x.com/home")
+	out := run("https://x.com/home", "e,xhr")
 	for _, want := range []string{
 		`"lib":"lib"`, `"n":1`, `"missing":7`, `"keys":["n","obj"]`, `"name":"A"`, `"uw":true`,
 		`"xhr":{"ok":true}`, `"res":"héllo"`, `"styles":["body{}"]`, `"e":true`,
@@ -98,7 +111,7 @@ seen.res = GM_getResourceText('r');
 			t.Errorf("unexpected %s in %s", bad, out)
 		}
 	}
-	if out := run("https://x.com/u/status/1"); !strings.Contains(out, `"b":true`) {
+	if out := run("https://x.com/u/status/1", "b"); !strings.Contains(out, `"b":true`) {
 		t.Errorf("B should run off /home: %s", out)
 	}
 }
