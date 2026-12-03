@@ -323,6 +323,12 @@ func (a *App) extAddSheet(c *ui.Context) {
 					a.chooseScriptFile()
 				}
 			})
+			kit.SettingIconRow(c.Key("folder"), icons.Puzzle, p.Accent, T("ext.add.folder.title"), T("ext.add.folder.desc"), func() {
+				if kit.Button(c.Key("folder"), T("ext.add.folder"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+					a.ext.adding = false
+					a.chooseExtensionFolder()
+				}
+			})
 			kit.SettingIconRow(c.Key("new"), icons.Code, p.Accent, T("ext.add.new.title"), T("ext.add.new.desc"), func() {
 				if kit.Button(c.Key("new"), T("ext.add.new"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
 					a.ext.adding = false
