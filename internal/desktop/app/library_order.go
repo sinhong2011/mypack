@@ -252,7 +252,7 @@ func (a *App) sortMenu() {
 
 // filterChips are the All · Updates · Needs Attention · Not Installed
 // chips over the shelves; a chip with nothing in it is left out.
-func (a *App) filterChips(n [4]int) {
+func (a *App) filterChips(n [4]int, cur func() libFilter) {
 	labels := [4]string{T("library.filter.all"), T("library.filter.updates"), T("library.filter.attention"), T("library.tab.projects")}
 	ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Role(ui.RoleRadioGroup).Label(T("library.filter.label")).FocusGroup(ui.Horizontal).
 		Children(func() {
@@ -261,48 +261,60 @@ func (a *App) filterChips(n [4]int) {
 					continue
 				}
 				f := f
-				filterChip(labels[f], n[f], a.lib.filter == f, func() {
-					a.lib.filter = f
-					a.bump()
+				filterChip(labels[f], n[f], func() bool { return cur() == f }, func() {
+					a.setLibFilter(f) // no bump: see libState
 				}).Key(int(f))
 			}
 		})
 }
 
-func filterChip(label string, count int, on bool, onClick func()) ui.Element {
+func filterChip(label string, count int, on func() bool, onClick func()) ui.Element {
 	p := design.Of()
 	const h float32 = 26
-	bg := p.Fill
-	fg, sub := p.TextSecondary, p.TextTertiary
-	if on {
-		bg = p.AccentSoft
-		fg, sub = p.AccentText, p.AccentText
+	// on is followed, not read once: the chip stays as the filter changes
+	// and its colors cross over (design.Transition).
+	pick := func(off, chosen style.Color) style.Color {
+		if on() {
+			return chosen
+		}
+		return off
 	}
 	attrs := []style.Attr{
 		style.Direction(style.Horizontal), style.Height(h), style.Padding(0, 11, 0, 11),
 		style.Gap(6), style.Align(style.Center), style.Radius(h / 2), style.Cursor(style.CursorPointer),
-		style.Background(bg),
+		style.Dynamic(func() style.Attr {
+			if on() {
+				return style.Background(p.AccentSoft)
+			}
+			return style.Of(
+				style.Background(p.Fill),
+				style.Hover(style.Background(p.Hover)),
+				style.FocusVisible(style.Background(p.Hover)),
+			)
+		}),
 		design.Transition(),
-	}
-	if !on {
-		attrs = append(attrs,
-			style.Hover(style.Background(p.Hover)),
-			style.FocusVisible(style.Background(p.Hover)),
-		)
 	}
 	b := ui.ButtonBase().Label(label).Style(attrs...).Role(ui.RoleRadio).Checked(on).FocusRing(false)
 	kit.Press(b, 0)
 	b.Children(func() {
 		kit.FocusMark(b, 8)
-		w := design.WeightMedium
-		if on {
-			w = design.WeightSemibold
-		}
-		ui.Text(label).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(w)), style.TextColor(fg), style.SingleLine(true))
-		ui.Text(countLabel(count)).Style(style.FontSize(design.FontSmall), style.TextColor(sub), style.SingleLine(true), style.FontFeatures("tnum"))
+		ui.Text(label).Style(style.FontSize(design.FontSmall), style.SingleLine(true),
+			style.Dynamic(func() style.Attr {
+				w := design.WeightMedium
+				if on() {
+					w = design.WeightSemibold
+				}
+				return style.Of(style.FontWeight(style.Weight(w)), style.TextColor(pick(p.TextSecondary, p.AccentText)))
+			}), design.Transition())
+		ui.Text(countLabel(count)).Style(style.FontSize(design.FontSmall), style.SingleLine(true), style.FontFeatures("tnum"),
+			style.Dynamic(func() style.Attr { return style.TextColor(pick(p.TextTertiary, p.AccentText)) }), design.Transition())
 	})
-	if !on && onClick != nil {
-		b.OnClick(onClick)
+	if onClick != nil {
+		b.OnClick(func() {
+			if !on() {
+				onClick()
+			}
+		})
 	}
 	return b
 }
@@ -336,10 +348,10 @@ func (a *App) updatesBanner(ups []domain.Installation) {
 			kit.Button(T("library.updates.review"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM}).Key("review").OnClick(func() {
 				if len(ups) == 1 {
 					a.dlg.openUpdate(&ups[0])
+					a.bump()
 				} else {
-					l.filter = filterUpdates
+					a.setLibFilter(filterUpdates)
 				}
-				a.bump()
 			})
 		}
 		label := T("library.updates.all")
@@ -388,4 +400,22 @@ func (a *App) updateAll(ups []domain.Installation) {
 		a.toastErr(err)
 		a.bump()
 	})
+}
+
+// libSigs makes the signals that follow the filter and the view.
+func (l *libState) libSigs() {
+	if l.filterSig == nil {
+		l.filterSig = ui.NewSignal(l.filter)
+	}
+	if l.viewSig == nil {
+		l.viewSig = ui.NewSignal(l.view)
+	}
+}
+
+// setLibFilter shows the Library filtered by f, remaking only the shelves.
+func (a *App) setLibFilter(f libFilter) {
+	l := &a.lib
+	l.libSigs()
+	l.filter = f
+	l.filterSig.Set(f)
 }

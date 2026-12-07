@@ -46,7 +46,7 @@ func (a *App) buildsView() {
 							continue
 						}
 						ff := f
-						filterChip(labels[ff], n[ff], b.filter == ff, func() {
+						filterChip(labels[ff], n[ff], func() bool { return b.filter == ff }, func() {
 							b.filter = ff
 							a.bump()
 						}).Key(ff)

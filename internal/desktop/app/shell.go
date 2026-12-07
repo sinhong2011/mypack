@@ -153,8 +153,7 @@ func (a *App) escape() {
 		if a.lib.query != nil && a.lib.query.Peek() != "" {
 			a.lib.query.Set("")
 		} else {
-			a.lib.filter = filterAll
-			a.bump()
+			a.setLibFilter(filterAll)
 		}
 	}
 }

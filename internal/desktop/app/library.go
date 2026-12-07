@@ -23,9 +23,14 @@ type libState struct {
 	searchH     ui.Element
 	sort        libSort
 	filter      libFilter
-	nav         libNav                 // the shelves as drawn, for the arrow keys
-	handles     map[string]*ui.Element // tile and row focus, by app or project ID
-	updating    bool                   // Update All is starting its jobs
+	// filterSig and viewSig follow filter and view so a change remakes
+	// only the shelves, not the page (a.bump would): what stays keeps its
+	// parent from the frame before, so chips and the view switch animate.
+	filterSig *ui.Signal[libFilter]
+	viewSig   *ui.Signal[int]
+	nav       libNav                 // the shelves as drawn, for the arrow keys
+	handles   map[string]*ui.Element // tile and row focus, by app or project ID
+	updating  bool                   // Update All is starting its jobs
 }
 
 func (l *libState) querySig() *ui.Signal[string] {
@@ -71,7 +76,8 @@ func (a *App) libraryToolbar() {
 			a.settings.LibraryView = []string{"grid", "list"}[v]
 			st := a.settings
 			go func() { _ = a.svc.SaveSettings(bgctx(), st) }()
-			a.bump()
+			a.lib.libSigs()
+			a.lib.viewSig.Set(v) // no bump: see libState
 		})
 	kit.ToolbarSearch(kit.ToolbarSearchOpts{
 		Placeholder: T("library.search"),
@@ -176,8 +182,12 @@ func (a *App) libraryView() {
 		l.viewInit = true
 		if a.settings.LibraryView == "list" {
 			l.view = 1
+			if l.viewSig != nil {
+				l.viewSig.Set(1)
+			}
 		}
 	}
+	l.libSigs()
 	if l.sort == "" {
 		l.sort = sortName
 		if s := libSort(a.ui.LibrarySort); s.valid() {
@@ -203,8 +213,31 @@ func (a *App) libraryView() {
 		return
 	}
 	page(func() {
+		// The entries change with App state, which remakes the page; the
+		// chips and the filter and view only remake the shelves below.
+		allApps, allGroups, allDrafts := a.libraryEntries()
+		counts := filterCounts(slices.Concat(allApps, allGroups, allDrafts))
+		// A filter left with nothing (the last update installed) shows All.
+		filter := func() libFilter {
+			l.filterSig.Get() // follows the field; setLibFilter sets both
+			if f := l.filter; f == filterAll || counts[f] > 0 {
+				return f
+			}
+			return filterAll
+		}
+		kinds := 0
+		for _, n := range []int{len(allApps), len(allGroups), len(allDrafts)} {
+			if n > 0 {
+				kinds++
+			}
+		}
+		if counts[filterUpdates]+counts[filterAttention] > 0 || kinds > 1 {
+			a.filterChips(counts, filter)
+		}
 		ui.Dynamic(func() {
 			q := l.querySig().Get()
+			l.viewSig.Get() // the field is the view; the signal says it changed
+			l.filter = filter()
 			shown := 0
 			first := true
 			// The first section's header carries Import Existing App…, at its
@@ -229,22 +262,7 @@ func (a *App) libraryView() {
 				})
 				first = false
 			}
-			allApps, allGroups, allDrafts := a.libraryEntries()
-			counts := filterCounts(slices.Concat(allApps, allGroups, allDrafts))
-			// A filter left with nothing (the last update installed) goes back to All.
-			if l.filter != filterAll && counts[l.filter] == 0 {
-				l.filter = filterAll
-			}
 			apps, groups, drafts := keep(allApps, l.filter), keep(allGroups, l.filter), keep(allDrafts, l.filter)
-			kinds := 0
-			for _, n := range []int{len(allApps), len(allGroups), len(allDrafts)} {
-				if n > 0 {
-					kinds++
-				}
-			}
-			if counts[filterUpdates]+counts[filterAttention] > 0 || kinds > 1 {
-				a.filterChips(counts)
-			}
 			if ups := a.updatable(); len(ups) > 0 && q == "" && (l.filter == filterAll || l.filter == filterUpdates) {
 				a.updatesBanner(ups)
 			}
