@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -12,6 +13,8 @@ import (
 	"mypack.dev/mypack/internal/desktop/kit/icons"
 	"mypack.dev/mypack/pkg/config"
 )
+
+var demoAccent18 = s.LightDark(design.Light.Accent.Alpha(0.18), design.Dark.Accent.Alpha(0.18))
 
 // Demo group windows match the built app: a hidden title bar, a rail of
 // member icons, Settings on the rail (Linux/Windows hide the GTK/Win32
@@ -42,9 +45,7 @@ func memberHome(m config.GroupMember) string {
 }
 
 func (a *App) invalidateDemo(d demoLaunch) {
-	if w := a.demoApps[d.key]; w != nil && !w.IsDestroyed() {
-		w.Invalidate()
-	}
+	a.bump()
 }
 
 func (p *demoPrefs) clamp(n int) {
@@ -197,182 +198,203 @@ func (a *App) demoGroupViewMenu(d demoLaunch) *mygo.MenuItem {
 	return &mygo.MenuItem{Label: T("menu.view"), Submenu: items}
 }
 
-func (a *App) demoGroupView(c *ui.Context, d demoLaunch) {
-	p := design.Of(c)
-	design.Apply(c)
-	members := d.members()
-	pref := a.prefsFor(d)
-	pref.clamp(len(members))
+func (a *App) demoGroupView(d demoLaunch) {
+	a.ensureSignals()
+	design.Apply()
 	top := float32(8)
 	if runtime.GOOS == "darwin" {
 		top = 40
 	}
-	ui.Row(c).Fill().Gap(0).Background(p.CanvasBot).Children(func() {
-		rail := ui.Column(c.Key("rail")).Width(demoRailWidth).FillHeight().Shrink(0).Gap(8).AlignItems(ui.Center).
-			Padding(top, 0, 12, 0).Background(p.Raised).DragWindow()
-		rail.Children(func() {
-			for i, m := range members {
-				a.demoRailItem(c.Key("m-"+m.ID), d, m, i, i == pref.Active, i == pref.Split)
-			}
-			ui.Spacer(c).Grow(1)
-			a.demoRailSplit(c, d, pref)
-			a.demoRailSettings(c, d)
-		})
-		ui.Box(c).Width(1).FillHeight().Background(p.Divider)
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Gap(0).Children(func() {
-			if ownWindowButtons {
-				ui.Row(c.Key("caption")).FillWidth().Height(32).Shrink(0).Padding(0, 8).AlignItems(ui.Center).
-					Background(p.Raised).DragWindow().Children(func() {
-					ui.Spacer(c)
-					windowButtons(c, a.demoApps[d.key])
-				})
-				ui.Box(c).Height(1).FillWidth().Background(p.Divider)
-			}
-			a.demoGroupMembers(c, d, members, pref)
+	ui.Dynamic(func() {
+		a.rev.Get()
+		members := d.members()
+		pref := a.prefsFor(d)
+		pref.clamp(len(members))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(demoCanvasBot)).Children(func() {
+			rail := ui.Column().Key("rail").Style(s.Width(demoRailWidth), s.Height(s.Fill), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Padding(top, 0, 12, 0), s.Background(palRaised)).DragWindow()
+			rail.Children(func() {
+				for i, m := range members {
+					a.demoRailItem(d, m, i, i == pref.Active, i == pref.Split)
+				}
+				ui.Spacer().Style(s.Grow(1))
+				a.demoRailSplit(d, pref)
+				a.demoRailSettings(d)
+			})
+			ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(menuDivider))
+			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Gap(0)).Children(func() {
+				if ownWindowButtons {
+					ui.Row().Key("caption").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Padding(0, 8), s.Align(s.Center), s.Background(palRaised)).DragWindow().Children(func() {
+						ui.Spacer()
+						windowButtons(a.demoApps[d.key])
+					})
+					ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(menuDivider))
+				}
+				a.demoGroupMembers(d, members, pref)
+			})
 		})
 	})
 }
 
-func (a *App) demoRailSettings(c *ui.Context, d demoLaunch) {
-	p := design.Of(c)
-	btn := ui.Box(c.Key("settings")).Size(demoRailWidth, demoRailIcon).Radius(10).
-		Role(ui.RoleButton).Label(T("demo.settings")).Tooltip(T("demo.settings")).Focusable().
-		AlignItems(ui.Center).Justify(ui.Center)
-	if btn.Hovered() || btn.FocusVisible() {
-		btn.Background(p.Hover)
-	}
+func (a *App) demoRailSettings(d demoLaunch) {
+	btn := ui.Box().Key("settings").Style(
+		s.Width(demoRailWidth), s.Height(demoRailIcon),
+		s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(menuHover)),
+		s.FocusVisible(s.Background(menuHover)),
+	).Role(ui.RoleButton).Label(T("demo.settings")).Tooltip(T("demo.settings")).Focusable()
 	btn.Children(func() {
-		kit.Glyph(c, icons.Settings, 18, p.TextSecondary)
+		kit.Glyph(icons.Settings, 18, ldTextSec)
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.openDemoSettings(d)
-	}
+	})
 }
 
-func (a *App) demoRailItem(c *ui.Context, d demoLaunch, m config.GroupMember, i int, active, beside bool) {
-	p := design.Of(c)
+func (a *App) demoRailItem(d demoLaunch, m config.GroupMember, i int, active, beside bool) {
 	n := len(d.members())
 	pref := a.prefsFor(d)
-	ui.Box(c).Size(demoRailWidth, demoRailIcon).Children(func() {
+	ui.Box().Key(m.ID).Style(s.Width(demoRailWidth), s.Height(demoRailIcon)).Children(func() {
 		if active || beside {
-			bar := ui.Box(c).Absolute().Left(0).Top(8).Size(3, demoRailIcon-16).Radius(1.5)
+			barBg := ldTextSec
 			if active {
-				bar.Background(p.Accent)
-			} else {
-				bar.Background(p.TextSecondary)
+				barBg = ldAccent
 			}
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(8), s.Width(3), s.Height(demoRailIcon-16), s.Radius(1.5), s.Background(barBg))
 		}
-		btn := ui.Box(c.Key("btn")).Absolute().Left((demoRailWidth-demoRailIcon)/2).Top(0).Size(demoRailIcon, demoRailIcon).Radius(10).Clip().
-			Role(ui.RoleButton).Label(m.Name).Tooltip(m.Name).Focusable()
-		btn.Children(func() {
-			kit.AppIconOpts(c, a.memberIcon(m), m.Name, demoRailIcon, kit.IconOpts{})
-		})
+		attrs := []s.Attr{
+			s.Position(s.Absolute), s.Left((demoRailWidth - demoRailIcon) / 2), s.Top(0),
+			s.Width(demoRailIcon), s.Height(demoRailIcon),
+			s.Radius(10), s.Overflow(s.Clip),
+		}
 		if !active {
-			btn.Opacity(0.82)
+			attrs = append(attrs, s.Opacity(0.82))
 		}
-		if btn.Clicked() {
+		btn := ui.Box().Key("btn").Style(attrs...).Role(ui.RoleButton).Label(m.Name).Tooltip(m.Name).Focusable()
+		btn.Children(func() {
+			kit.AppIconOpts(a.memberIcon(m), m.Name, demoRailIcon, kit.IconOpts{})
+		})
+		btn.OnClick(func() {
 			pref.show(i, n)
-		}
+			a.invalidateDemo(d)
+		})
 		btn.ContextMenu(func(menu *ui.Menu) {
-			if menu.Item(T("demo.split.side")).Disabled(active).Chosen() {
+			menu.Item(T("demo.split.side")).Disabled(active).OnClick(func() {
 				pref.splitWith(i, n, false)
-			}
-			if menu.Item(T("demo.split.stack")).Disabled(active).Chosen() {
+				a.invalidateDemo(d)
+			})
+			menu.Item(T("demo.split.stack")).Disabled(active).OnClick(func() {
 				pref.splitWith(i, n, true)
-			}
-			if beside && menu.Item(T("demo.split.close")).Chosen() {
-				pref.toggleSplit(n)
+				a.invalidateDemo(d)
+			})
+			if beside {
+				menu.Item(T("demo.split.close")).OnClick(func() {
+					pref.toggleSplit(n)
+					a.invalidateDemo(d)
+				})
 			}
 			menu.Separator()
-			if home := memberHome(m); home != "" && menu.Item(T("demo.open.browser")).Chosen() {
-				a.tryOpenInBrowser(home)
+			if home := memberHome(m); home != "" {
+				menu.Item(T("demo.open.browser")).OnClick(func() {
+					a.tryOpenInBrowser(home)
+				})
 			}
 		})
 	})
 }
 
-func (a *App) demoGroupMembers(c *ui.Context, d demoLaunch, members []config.GroupMember, pref *demoPrefs) {
+func (a *App) demoGroupMembers(d demoLaunch, members []config.GroupMember, pref *demoPrefs) {
 	active, split, vert := pref.Active, pref.Split, pref.SplitVert
-	ui.Box(c.Key("members")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Column().Gap(0).Children(func() {
+	ui.Box().Key("members").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.Direction(s.Vertical), s.Gap(0)).Children(func() {
 		if active < 0 || active >= len(members) {
-			ui.Spacer(c)
+			ui.Spacer()
 			return
 		}
 		if split < 0 || split >= len(members) {
-			a.demoMemberPane(c.Key("main"), d, members[active])
+			a.demoMemberPane(d, members[active])
 			return
 		}
-		first := func() { a.demoMemberPane(c.Key("left"), d, members[active]) }
-		second := func() { a.demoMemberPane(c.Key("right"), d, members[split]) }
-		var panes ui.Element
-		if vert {
-			panes = ui.SplitVerticalPercent(c.Key("split-v"), &pref.SplitPct, first, second)
-		} else {
-			panes = ui.SplitPercent(c.Key("split-h"), &pref.SplitPct, first, second)
+		first := func() {
+			a.demoMemberPane(d, members[active])
 		}
-		panes.SplitReset(50).Grow(1).FillWidth().FillHeight().MinWidth(0).MinHeight(0)
+		second := func() {
+			a.demoMemberPane(d, members[split])
+		}
+		pctSig := ui.NewSignal(pref.SplitPct)
+		ui.Watch(pctSig.Get, func(v, _ float32) {
+			pref.SplitPct = v
+		})
+		var sp *ui.SplitElement
+		key := "split-h"
+		if vert {
+			sp = ui.SplitVerticalPercent(pctSig, first, second)
+			key = "split-v"
+		} else {
+			sp = ui.SplitPercent(pctSig, first, second)
+		}
+		sp.Reset(50).Key(key).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
 	})
 }
 
-func (a *App) demoRailSplit(c *ui.Context, d demoLaunch, pref *demoPrefs) {
-	p := design.Of(c)
+func (a *App) demoRailSplit(d demoLaunch, pref *demoPrefs) {
 	n := len(d.members())
 	on := pref.Split >= 0
 	ic := icons.Columns2
 	if on && pref.SplitVert {
 		ic = icons.Rows2
 	}
-	btn := ui.ButtonBase(c.Key("split")).Size(demoRailWidth, demoRailIcon).Radius(10).
-		Label(T("group.split")).Tooltip(T("group.split")).FocusRing(false).Cursor(ui.CursorPointer).
-		AlignItems(ui.Center).Justify(ui.Center)
-	if on {
-		btn.Background(p.Accent.Alpha(0.18))
-	} else if btn.Hovered() || btn.FocusVisible() {
-		btn.Background(p.Hover)
+	attrs := []s.Attr{
+		s.Width(demoRailWidth), s.Height(demoRailIcon),
+		s.Radius(10), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
 	}
+	if on {
+		attrs = append(attrs, s.Background(demoAccent18))
+	} else {
+		attrs = append(attrs, s.Hover(s.Background(menuHover)), s.FocusVisible(s.Background(menuHover)))
+	}
+	btn := ui.ButtonBase().Key("split").Style(attrs...).Label(T("group.split")).Tooltip(T("group.split")).FocusRing(false)
 	btn.Children(func() {
-		fg := p.TextSecondary
+		fg := ldTextSec
 		if on {
-			fg = p.Accent
+			fg = ldAccent
 		}
-		kit.Glyph(c, ic, 18, fg)
+		kit.Glyph(ic, 18, fg)
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item(T("group.split.side")).Radio(on && !pref.SplitVert).Chosen() {
+		m.Item(T("group.split.side")).Radio(on && !pref.SplitVert).OnClick(func() {
 			pref.setSplitVert(false, n)
 			a.invalidateDemo(d)
-		}
-		if m.Item(T("group.split.stack")).Radio(on && pref.SplitVert).Chosen() {
+		})
+		m.Item(T("group.split.stack")).Radio(on && pref.SplitVert).OnClick(func() {
 			pref.setSplitVert(true, n)
 			a.invalidateDemo(d)
-		}
+		})
 		m.Separator()
-		if m.Item(T("group.split.swap")).Disabled(!on).Chosen() {
+		m.Item(T("group.split.swap")).Disabled(!on).OnClick(func() {
 			pref.swapSplit()
 			a.invalidateDemo(d)
-		}
-		if m.Item(T("group.split.close")).Disabled(!on).Chosen() {
+		})
+		m.Item(T("group.split.close")).Disabled(!on).OnClick(func() {
 			pref.toggleSplit(n)
 			a.invalidateDemo(d)
-		}
-	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopEnd, Self: ui.AnchorTopStart})
+		})
+	}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideRight, Align: s.Start}})
 }
 
-func (a *App) demoMemberPane(c *ui.Context, d demoLaunch, m config.GroupMember) {
+func (a *App) demoMemberPane(d demoLaunch, m config.GroupMember) {
 	home := memberHome(m)
-	ui.Column(c).Grow(1).Fill().MinWidth(0).MinHeight(0).Background(design.Of(c).CanvasBot).Center().Gap(14).Padding(28).Children(func() {
-		kit.AppIconOpts(c, a.memberIcon(m), m.Name, 72, kit.IconOpts{Shadow: true})
-		kit.LargeTitle(c, m.Name)
-		a.demoSiteLink(c, home)
-		kit.Caption(c, T("demo.group.body"))
-		ui.Row(c).Gap(10).Children(func() {
-			if kit.Button(c.Key("set"), T("demo.settings"), kit.ButtonOpts{Size: design.ControlLG, Icon: icons.Settings}).Clicked() {
+	ui.Column().Key(m.ID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(demoCanvasBot), s.Align(s.Center), s.Justify(s.Center), s.Gap(14), s.Padding(28)).Children(func() {
+		kit.AppIconOpts(a.memberIcon(m), m.Name, 72, kit.IconOpts{Shadow: true})
+		kit.LargeTitle(m.Name)
+		a.demoSiteLink(home)
+		kit.Caption(T("demo.group.body"))
+		ui.Row().Style(s.Gap(10)).Children(func() {
+			kit.Button(T("demo.settings"), kit.ButtonOpts{Size: design.ControlLG, Icon: icons.Settings}).Key("set").OnClick(func() {
 				a.openDemoSettings(d)
-			}
+			})
 			if home != "" {
-				if kit.Button(c.Key("open"), T("demo.open.browser"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG, Icon: icons.Globe}).Clicked() {
+				kit.Button(T("demo.open.browser"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG, Icon: icons.Globe}).Key("open").OnClick(func() {
 					a.tryOpenInBrowser(home)
-				}
+				})
 			}
 		})
 	})

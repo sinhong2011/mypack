@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -127,7 +128,7 @@ func (a *App) openDemoSettings(d demoLaunch) {
 		TitleBarStyle:     mygo.TitleBarHidden,
 		HideWindowButtons: ownWindowButtons,
 		BackgroundColor:   "light-dark(#efefeb, #141415)",
-		Content:           ui.View(func(c *ui.Context) { a.demoSettingsView(c, state) }),
+		Content:           ui.View(func() { a.demoSettingsView(state) }),
 	})
 	setWindowIcon(win, d.icon)
 	menu := a.demoAppMenu(d)
@@ -140,57 +141,58 @@ func (a *App) openDemoSettings(d demoLaunch) {
 	}
 }
 
-func (a *App) demoSettingsView(c *ui.Context, d demoLaunch) {
-	p := design.Of(c)
-	design.Apply(c)
+func (a *App) demoSettingsView(d demoLaunch) {
+	a.ensureSignals()
+	design.Apply()
 	pref := a.prefsFor(d)
-	ui.Column(c).Fill().Background(p.CanvasBot).Children(func() {
-		ui.Row(c).Padding(16, 20).Gap(12).AlignItems(ui.Center).Children(func() {
-			kit.AppIconOpts(c, d.icon, d.name, 36, kit.IconOpts{Shadow: true})
-			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				kit.Headline(c, T("demo.settings.title", "name", d.name))
-				kit.Caption(c, T("demo.open.body"))
+	dlText := ui.NewSignal(pref.DownloadDir)
+	dlRev := ui.NewSignal(0)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(demoCanvasBot)).Children(func() {
+		ui.Row().Style(s.Padding(16, 20), s.Gap(12), s.Align(s.Center)).Children(func() {
+			kit.AppIconOpts(d.icon, d.name, 36, kit.IconOpts{Shadow: true})
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				kit.Headline(T("demo.settings.title", "name", d.name))
+				kit.Caption(T("demo.open.body"))
 			})
-			windowButtons(c, a.demoSet[d.key])
+			windowButtons(a.demoSet[d.key])
 		})
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).Padding(8, 20, 28, 20).Gap(16).Children(func() {
-				kit.Group(c, T("settings.general"), func() {
-					kit.SettingRow(c, T("set.title"), T("set.title.desc"), func() {
-						in := kit.TextField(c.Key("title"), &pref.Title, T("set.title"), kit.FieldOpts{Placeholder: d.name})
-						in.Width(220)
-						if in.Changed() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Padding(8, 20, 28, 20), s.Gap(16)).Children(func() {
+				kit.Group(T("settings.general"), func() {
+					kit.SettingRow(T("set.title"), T("set.title.desc"), func() {
+						kit.TextField(&pref.Title, T("set.title"), kit.FieldOpts{Placeholder: d.name}).Key("title").Style(s.Width(220)).OnChange(func() {
 							a.applyDemoWindow(d)
-						}
+						})
 					})
-					kit.SettingRow(c, T("set.alwaysOnTop"), "", func() {
-						old := pref.AlwaysOnTop
-						kit.Switch(c.Key("aot"), &pref.AlwaysOnTop, T("set.alwaysOnTop"))
-						if pref.AlwaysOnTop != old {
+					kit.SettingRow(T("set.alwaysOnTop"), "", func() {
+						kit.Switch(&pref.AlwaysOnTop, T("set.alwaysOnTop")).Key("aot").OnChange(func() {
 							a.applyDemoWindow(d)
-						}
+						})
 					})
-					kit.SettingRow(c, T("set.hideOnClose"), T("set.hideOnClose.desc"), func() {
-						kit.Switch(c.Key("hoc"), &pref.HideOnClose, T("set.hideOnClose"))
+					kit.SettingRow(T("set.hideOnClose"), T("set.hideOnClose.desc"), func() {
+						kit.Switch(&pref.HideOnClose, T("set.hideOnClose")).Key("hoc")
 					})
-					kit.SettingRow(c, T("set.shortcut"), T("set.shortcut.desc"), func() {
-						in := kit.TextField(c.Key("gs"), &pref.GlobalShortcut, T("set.shortcut"), kit.FieldOpts{Placeholder: "CmdOrCtrl+Shift+Space"})
-						in.Width(220)
+					kit.SettingRow(T("set.shortcut"), T("set.shortcut.desc"), func() {
+						kit.TextField(&pref.GlobalShortcut, T("set.shortcut"), kit.FieldOpts{Placeholder: "CmdOrCtrl+Shift+Space"}).Key("gs").Style(s.Width(220))
 					})
 				})
 				if d.isGroup() {
-					kit.GroupWith(c, T("sites.title"), T("demo.sites.rebuild"), func() {
+					kit.GroupWith(T("sites.title"), T("demo.sites.rebuild"), func() {
 						for _, m := range d.members() {
-							kit.SettingRow(c.Key("site-"+m.ID), m.Name, memberHome(m), nil)
+							kit.SettingRow(m.Name, memberHome(m), nil)
 						}
 					})
 				}
-				kit.Group(c, T("set.downloads"), func() {
-					kit.SettingRow(c, T("set.downloads"), T("demo.downloads.baked"), func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							in := kit.TextField(c.Key("dl"), &pref.DownloadDir, T("set.downloads"), kit.FieldOpts{Placeholder: "~/Downloads"})
-							in.Width(200)
-							if kit.Button(c.Key("dlc"), T("common.choose"), kit.ButtonOpts{}).Clicked() {
+				kit.Group(T("set.downloads"), func() {
+					kit.SettingRow(T("set.downloads"), T("demo.downloads.baked"), func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							ui.Dynamic(func() {
+								dlRev.Get()
+								kit.TextField(&pref.DownloadDir, T("set.downloads"), kit.FieldOpts{Placeholder: "~/Downloads"}).Key("dl").Style(s.Width(200)).OnChange(func() {
+									dlText.Set(pref.DownloadDir)
+								})
+							})
+							kit.Button(T("common.choose"), kit.ButtonOpts{}).Key("dlc").OnClick(func() {
 								go func() {
 									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 										Parent: a.demoSet[d.key], Directory: true, CreateDirectories: true,
@@ -198,18 +200,24 @@ func (a *App) demoSettingsView(c *ui.Context, d demoLaunch) {
 									})
 									if err == nil && len(paths) > 0 {
 										if w := a.demoSet[d.key]; w != nil && !w.IsDestroyed() {
-											w.Update(func() { pref.DownloadDir = paths[0] })
+											w.Update(func() {
+												pref.DownloadDir = paths[0]
+												dlText.Set(paths[0])
+												dlRev.Set(dlRev.Peek() + 1)
+											})
 										}
 									}
 								}()
-							}
+							})
 						})
 					})
-					if path := strings.TrimSpace(pref.DownloadDir); path == "" {
-						kit.Caption(c, T("demo.downloads.empty"))
-					} else {
-						kit.Caption(c, T("set.downloads.using", "path", shortPath(path)))
-					}
+					ui.Dynamic(func() {
+						if path := strings.TrimSpace(dlText.Get()); path == "" {
+							kit.Caption(T("demo.downloads.empty"))
+						} else {
+							kit.Caption(T("set.downloads.using", "path", shortPath(path)))
+						}
+					})
 				})
 			})
 		})

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mypack.dev/mypack/internal/icons"
 	"mypack.dev/mypack/runtime/navigation"
@@ -51,6 +52,10 @@ type tab struct {
 	page   *mygo.Page
 	icon   ui.ImageSource
 	iconOf string // the page URL whose favicon icon is
+
+	titleSig  *ui.Signal[string]
+	pinnedSig *ui.Signal[bool]
+	iconSig   *ui.Signal[ui.ImageSource]
 }
 
 type tabSet struct {
@@ -63,14 +68,76 @@ type tabSet struct {
 	nextID int
 	closed []SavedTab
 
-	gl *glance // window.glance, or nil (set once, before the first frame)
+	gl *glance // window.glance, or nil
+
+	listSig    *ui.Signal[[]*tab]
+	activeID   *ui.Signal[int]
+	activeView *ui.Signal[*mygo.WebView]
+	glSig      *ui.Signal[*glance]
+	badgeGen   *ui.Signal[int]
+}
+
+func newTabSet(a *App) *tabSet {
+	return &tabSet{
+		a:          a,
+		listSig:    ui.NewSignalFunc([]*tab(nil), nil),
+		activeID:   ui.NewSignal(0),
+		activeView: ui.NewSignal[*mygo.WebView](nil),
+		glSig:      ui.NewSignal[*glance](nil),
+		badgeGen:   ui.NewSignal(0),
+	}
+}
+
+func (t *tabSet) newTabItem(rawURL, title string, pinned bool) *tab {
+	return &tab{
+		id:        t.newID(),
+		url:       rawURL,
+		title:     title,
+		pinned:    pinned,
+		titleSig:  ui.NewSignal(title),
+		pinnedSig: ui.NewSignal(pinned),
+		iconSig:   ui.NewSignalFunc[ui.ImageSource](nil, nil),
+	}
+}
+
+func (t *tabSet) indexOf(tb *tab) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i, x := range t.list {
+		if x == tb {
+			return i
+		}
+	}
+	return -1
+}
+
+// sync pushes the tab list and active tab to the UI signals. Main thread.
+func (t *tabSet) sync() {
+	t.mu.Lock()
+	list := append([]*tab(nil), t.list...)
+	var activeID int
+	var activeView *mygo.WebView
+	if t.active >= 0 && t.active < len(t.list) {
+		activeID = t.list[t.active].id
+		activeView = t.list[t.active].view
+	}
+	t.mu.Unlock()
+	if t.listSig != nil {
+		t.listSig.Set(list)
+	}
+	if t.activeID != nil {
+		t.activeID.Set(activeID)
+	}
+	if t.activeView != nil {
+		t.activeView.Set(activeView)
+	}
 }
 
 func (a *App) tabsOn() bool { return a.cfg.Window.Tabs && a.group == nil && !a.menuBarMode() }
 
 // openTabsWindow creates the main window with its tab bar. Main thread.
 func (a *App) openTabsWindow(startURL, stateKey string, hidden bool) (*mygo.Window, *mygo.Page) {
-	t := &tabSet{a: a}
+	t := newTabSet(a)
 	a.mu.Lock()
 	a.tabs = t
 	a.mu.Unlock()
@@ -92,6 +159,14 @@ func (a *App) openTabsWindow(startURL, stateKey string, hidden bool) (*mygo.Wind
 	t.mu.Unlock()
 	if a.glanceOn() {
 		t.gl = a.newGlance(w, t)
+		t.glSig.Set(t.gl)
+	}
+	if a.badges != nil {
+		a.badges.changed = func() {
+			mygo.RunOnMain(func() {
+				t.badgeGen.Set(t.badgeGen.Peek() + 1)
+			})
+		}
 	}
 
 	saved := a.state.Get().Tabs
@@ -103,19 +178,19 @@ func (a *App) openTabsWindow(startURL, stateKey string, hidden bool) (*mygo.Wind
 		if s.URL == "" || a.policy.Navigate(s.URL, false) != navigation.Internal {
 			continue
 		}
-		t.list = append(t.list, &tab{id: t.newID(), url: s.URL, title: s.Title, pinned: s.Pinned})
+		t.list = append(t.list, t.newTabItem(s.URL, s.Title, s.Pinned))
 	}
 	if active < 0 || active >= len(t.list) {
 		active = 0
 	}
 	if len(t.list) == 0 {
-		t.list = append(t.list, &tab{id: t.newID(), url: startURL})
+		t.list = append(t.list, t.newTabItem(startURL, "", false))
 	} else if startURL != a.home && startURL != "" {
 		// Launched with a link: show it, in its own tab unless one has it.
 		if i := t.find(startURL); i >= 0 {
 			active = i
 		} else {
-			t.list = append(t.list, &tab{id: t.newID(), url: startURL})
+			t.list = append(t.list, t.newTabItem(startURL, "", false))
 			active = len(t.list) - 1
 		}
 	}
@@ -204,7 +279,9 @@ func (t *tabSet) wire(w *mygo.Window, tb *tab) {
 		t.mu.Lock()
 		tb.title = e.Title
 		t.mu.Unlock()
-		w.Invalidate()
+		if tb.titleSig != nil {
+			tb.titleSig.Set(e.Title)
+		}
 		t.save()
 	})
 	tb.page.OnDidNavigate(func(u string) {
@@ -244,8 +321,8 @@ func (t *tabSet) fetchIcon(tb *tab, pageURL string) {
 	tb.icon, tb.iconOf = img, pageURL
 	w := t.win
 	t.mu.Unlock()
-	if w != nil {
-		w.Invalidate()
+	if w != nil && tb.iconSig != nil {
+		w.Update(func() { tb.iconSig.Set(img) })
 	}
 }
 
@@ -340,11 +417,9 @@ func (t *tabSet) show(i int, focus bool) {
 		a.windows[w] = tb.page // menu commands act on the shown tab
 		a.mu.Unlock()
 	}
-	if w != nil {
-		w.Invalidate()
-		if focus && tb.view != nil {
-			tb.view.Focus()
-		}
+	t.sync()
+	if w != nil && focus && tb.view != nil {
+		tb.view.Focus()
 	}
 	t.save()
 }
@@ -364,7 +439,7 @@ func (t *tabSet) open(raw string, focus bool) {
 		}
 		return
 	}
-	tb := &tab{id: t.newID(), url: raw}
+	tb := t.newTabItem(raw, "", false)
 	at := t.active + 1
 	for at < len(t.list) && t.list[at].pinned {
 		at++
@@ -386,7 +461,8 @@ func (t *tabSet) expand(g *glance, v *mygo.WebView, url string) bool {
 		}
 		return false
 	}
-	tb := &tab{id: t.newID(), url: url, view: v, page: v.Page()}
+	tb := t.newTabItem(url, "", false)
+	tb.view, tb.page = v, v.Page()
 	at := t.active + 1
 	for at < len(t.list) && t.list[at].pinned {
 		at++
@@ -401,7 +477,9 @@ func (t *tabSet) expand(g *glance, v *mygo.WebView, url string) bool {
 				t.mu.Lock()
 				tb.title = title
 				t.mu.Unlock()
-				w.Invalidate()
+				if tb.titleSig != nil {
+					w.Update(func() { tb.titleSig.Set(title) })
+				}
 				t.save()
 			}
 		}
@@ -414,7 +492,7 @@ func (t *tabSet) expand(g *glance, v *mygo.WebView, url string) bool {
 func (t *tabSet) shownPage() *mygo.Page { return t.activePage() }
 
 // pageTint: tabs do not sample their pages' colour (glanceHost).
-func (t *tabSet) pageTint() (ui.Color, bool) { return ui.Color{}, false }
+func (t *tabSet) pageTint() (style.Color, bool) { return style.Color{}, false }
 
 // pinnedPage reports whether p is the page of a pinned tab.
 func (t *tabSet) pinnedPage(p *mygo.Page) bool {
@@ -452,7 +530,7 @@ func (t *tabSet) hasPage(p *mygo.Page) bool {
 // newTab opens the app's home page in a new tab.
 func (t *tabSet) newTab() {
 	t.mu.Lock()
-	tb := &tab{id: t.newID(), url: t.a.home}
+	tb := t.newTabItem(t.a.home, "", false)
 	t.list = append(t.list, tb)
 	i := len(t.list) - 1
 	t.mu.Unlock()
@@ -592,11 +670,12 @@ func (t *tabSet) togglePin(i int) {
 			t.active = j
 		}
 	}
-	w := t.win
+	pinned := tb.pinned
 	t.mu.Unlock()
-	if w != nil {
-		w.Invalidate()
+	if tb.pinnedSig != nil {
+		tb.pinnedSig.Set(pinned)
 	}
+	t.sync()
 	t.save()
 }
 
@@ -658,70 +737,94 @@ func (t *tabSet) focusPage(p *mygo.Page) bool {
 
 // ---- view ----
 
-func (t *tabSet) viewFn(c *ui.Context) {
-	th := c.Theme()
-	t.mu.Lock()
-	list := append([]*tab(nil), t.list...)
-	active := t.active
-	t.mu.Unlock()
+var (
+	tabPinnedStyle   = style.Of(style.Width(tabPinW), style.NoShrink(true), style.Justify(style.Center))
+	tabNormalStyle   = style.Of(style.Grow(1), style.MinWidth(tabMinW), style.MaxWidth(tabMaxW), style.Padding(0, 6, 0, 10))
+	tabActiveStyle   = style.Of(style.Background(style.Palette.Background), style.BorderWidth(0.5), style.BorderColor(style.Palette.Border))
+	tabInactiveStyle = style.Of(style.Hover(style.Background(style.Palette.SurfaceHover)))
+)
+
+func (t *tabSet) viewFn() {
+	c := ui.Current()
+	titleBar := c.TitleBar()
 	left := float32(8)
 	if runtime.GOOS == "darwin" && !t.a.cfg.Window.Fullscreen {
 		left = tabTrafficPad
 	}
-	ui.Column(c).Fill().Gap(0).Children(func() {
-		bar := ui.Row(c.Key("tabbar")).FillWidth().Height(tabBarH).Shrink(0).Gap(4).AlignItems(ui.Center).
-			Padding(0, 8+c.TitleBar().Right, 0, left).Background(th.Surface).DragWindow().Role(ui.RoleTabList).Label("Tabs")
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+		bar := ui.Row().Key("tabbar").Style(
+			style.Width(style.Fill),
+			style.Height(tabBarH),
+			style.NoShrink(true),
+			style.Gap(4),
+			style.Align(style.Center),
+			style.Padding(func() style.Edges { return style.Pad(0, 8+titleBar.Get().Right, 0, left) }),
+			style.Background(style.Palette.Surface),
+		).DragWindow().Role(ui.RoleTabList).Label("Tabs")
 		bar.Children(func() {
-			for i, tb := range list {
-				t.tabItem(c.Key(tabKey(tb.id)), tb, i, i == active, len(list))
-			}
-			plus := ui.Box(c.Key("new")).Size(26, 26).Radius(7).Center().Shrink(0).Role(ui.RoleButton).Label("New Tab").
-				Tooltip("New Tab").Focusable()
-			if plus.Hovered() {
-				plus.Background(th.SurfaceHover)
-			}
-			plus.Children(func() { ui.Text(c, "+").FontSize(18).TextColor(th.TextMuted) })
-			if plus.Clicked() {
+			ui.For(t.listSig, func(tb *tab) int { return tb.id }, func(tb *tab) {
+				t.tabItem(tb)
+			})
+			plus := ui.Box().Key("new").Style(
+				style.Width(26),
+				style.Height(26),
+				style.Radius(7),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+				style.Hover(style.Background(style.Palette.SurfaceHover)),
+			).Role(ui.RoleButton).Label("New Tab").Tooltip("New Tab").Focusable()
+			plus.Children(func() { ui.Text("+").Style(style.FontSize(18), style.TextColor(style.Palette.TextMuted)) })
+			plus.OnClick(func() {
 				t.newTab()
-			}
-			ui.Spacer(c)
+			})
+			ui.Spacer()
 			// Settings: a gear the size of New Tab, centred in the bar,
 			// as the group rail's.
-			set := ui.Box(c.Key("settings")).Size(26, 26).Radius(7).Center().Shrink(0).
-				Role(ui.RoleButton).Label("Settings").Tooltip("Settings…").Focusable()
-			fg := th.TextMuted
-			if set.Hovered() {
-				set.Background(th.SurfaceHover)
-				fg = th.Text
-			}
-			set.Children(func() { ui.Icon(c, settingsGlyph).FontSize(15).TextColor(fg) })
-			if set.Clicked() {
+			set := ui.Box().Key("settings").Style(
+				style.Width(26),
+				style.Height(26),
+				style.Radius(7),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+				style.TextColor(style.Palette.TextMuted),
+				style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+			).Role(ui.RoleButton).Label("Settings").Tooltip("Settings…").Focusable()
+			set.Children(func() { ui.Icon(settingsGlyph).Style(style.FontSize(15)) })
+			set.OnClick(func() {
 				t.a.openSettings()
-			}
-		})
-		// WindowDoubleClicked, not DoubleClicked: the latter makes the bar a
-		// button, and a button never moves the window.
-		if bar.WindowDoubleClicked() {
-			t.newTab()
-		}
-		ui.Box(c).Height(1).FillWidth().Background(th.Border)
-		var view *mygo.WebView
-		if active >= 0 && active < len(list) {
-			view = list[active].view
-		}
-		switch {
-		case t.gl != nil:
-			t.gl.draw(c, ui.Box(c.Key("page")).Grow(1).FillWidth(), func() {
-				if view != nil {
-					ui.WebView(c, view).Fill()
-				}
 			})
-		case view != nil:
-			ui.WebView(c, view).Grow(1)
-		default:
-			ui.Spacer(c)
-		}
-		t.a.drawDownloadNotice(c)
+		})
+		// OnWindowDoubleClick, not double-click: the latter makes the bar a
+		// button, and a button never moves the window.
+		bar.OnWindowDoubleClick(func() {
+			t.newTab()
+		})
+		ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
+		pageBox := ui.Box().Key("page").Style(style.Grow(1), style.Width(style.Fill))
+		pageBox.Children(func() {
+			ui.DynamicOn(t.glSig.Get, func(gl *glance) {
+				if gl != nil {
+					gl.draw(pageBox, func() {
+						ui.DynamicOn(t.activeView.Get, func(v *mygo.WebView) {
+							if v != nil {
+								ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
+							}
+						})
+					})
+					return
+				}
+				ui.DynamicOn(t.activeView.Get, func(v *mygo.WebView) {
+					if v != nil {
+						ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
+					} else {
+						ui.Spacer()
+					}
+				})
+			})
+		})
+		t.a.drawDownloadNotice()
 	})
 }
 
@@ -743,95 +846,160 @@ func itoa(n int) string {
 
 // tabItem draws one tab: favicon, title and (hovered or shown) a close
 // button; a pinned tab is its icon alone.
-func (t *tabSet) tabItem(c *ui.Context, tb *tab, i int, active bool, n int) {
-	th := c.Theme()
-	t.mu.Lock()
-	title, icon, pinned := tb.title, tb.icon, tb.pinned
-	t.mu.Unlock()
-	if title == "" {
-		title = hostOf(tb.url)
+func (t *tabSet) tabItem(tb *tab) {
+	c := ui.Current()
+	hovered := ui.NewSignal(false)
+	isActive := func() bool { return t.activeID.Get() == tb.id }
+	titleText := func() string {
+		title := tb.titleSig.Get()
+		if title == "" {
+			title = hostOf(tb.url)
+		}
+		if title == "" {
+			title = "New Tab"
+		}
+		return title
 	}
-	if title == "" {
-		title = "New Tab"
-	}
-	item := ui.Row(c).Height(28).Radius(7).Gap(7).AlignItems(ui.Center).Role(ui.RoleTab).AccessSelected(active).
-		Label(title).Tooltip(title).Focusable().Cursor(ui.CursorDefault)
-	if pinned {
-		item.Width(tabPinW).Shrink(0).Justify(ui.Center)
-	} else {
-		item.Grow(1).MinWidth(tabMinW).MaxWidth(tabMaxW).Padding(0, 6, 0, 10)
-	}
-	hov := item.Hovered()
-	switch {
-	case active:
-		item.Background(th.Background).Border(0.5, th.Border)
-	case hov:
-		item.Background(th.SurfaceHover)
-	}
+	item := ui.Row().Key(tabKey(tb.id)).Style(
+		style.Height(28),
+		style.Radius(7),
+		style.Gap(7),
+		style.Align(style.Center),
+		style.Cursor(style.CursorDefault),
+		style.Dynamic(func() style.Attr {
+			if tb.pinnedSig.Get() {
+				return tabPinnedStyle
+			}
+			return tabNormalStyle
+		}),
+		style.Dynamic(func() style.Attr {
+			if isActive() {
+				return tabActiveStyle
+			}
+			return tabInactiveStyle
+		}),
+	).Role(ui.RoleTab).AccessSelected(isActive).
+		Label(titleText).Tooltip(titleText).Focusable().
+		OnHover(func(in bool) { hovered.Set(in) })
 	item.Children(func() {
-		if icon != nil {
-			ui.Image(c, icon).Size(16, 16).Radius(3)
-		} else {
-			ui.Box(c).Size(16, 16).Radius(4).Background(th.Accent.Mix(th.Surface, 0.7)).Center().Children(func() {
-				ui.Text(c, initial(title)).FontSize(10).Bold().TextColor(th.Accent)
+		ui.Show(func() bool { return tb.iconSig.Get() != nil }, func() {
+			ui.Image(tb.iconSig).Style(style.Width(16), style.Height(16), style.Radius(3))
+		}, func() {
+			ui.Box().Style(
+				style.Width(16),
+				style.Height(16),
+				style.Radius(4),
+				style.Background(func() style.Color {
+					th := c.Theme()
+					return th.Accent.Mix(th.Surface, 0.7)
+				}),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Children(func() {
+				ui.Text(func() string { return initial(titleText()) }).Style(
+					style.FontSize(10),
+					style.FontWeight(style.Bold),
+					style.TextColor(style.Palette.Accent),
+				)
 			})
-		}
-		if pinned {
-			if p := tb.page; p != nil {
-				if l := t.a.badges.pageLabel(p); l != "" {
-					ui.Box(c).Absolute().Right(2).Top(2).Size(7, 7).Radius(3.5).Background(ui.RGB(235, 64, 52))
-				}
-			}
-			return
-		}
-		fg := th.TextMuted
-		if active {
-			fg = th.Text
-		}
-		ui.Text(c, title).FontSize(12).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
-		if hov || active {
-			x := ui.Box(c.Key("x")).Size(18, 18).Radius(5).Center().Shrink(0).Role(ui.RoleButton).Label("Close Tab")
-			if x.Hovered() {
-				x.Background(th.SurfacePressed)
-			}
-			x.Children(func() { ui.Text(c, "×").FontSize(14).TextColor(th.TextMuted) })
-			if x.Clicked() {
-				t.close(i, false)
-			}
+		})
+		ui.Show(tb.pinnedSig.Get, func() {
+			ui.Show(func() bool {
+				_ = t.badgeGen.Get()
+				return tb.page != nil && t.a.badges != nil && t.a.badges.pageLabel(tb.page) != ""
+			}, func() {
+				ui.Box().Style(
+					style.Position(style.Absolute),
+					style.Right(2),
+					style.Top(2),
+					style.Width(7),
+					style.Height(7),
+					style.Radius(3.5),
+					style.Background(style.RGB(235, 64, 52)),
+				)
+			})
+		}, func() {
+			ui.Text(titleText).Style(
+				style.FontSize(12),
+				style.TextColor(func() style.Color {
+					if isActive() {
+						return style.Palette.Text
+					}
+					return style.Palette.TextMuted
+				}),
+				style.SingleLine(true),
+				style.Grow(1),
+				style.MinWidth(0),
+			)
+			ui.Show(func() bool { return hovered.Get() || isActive() }, func() {
+				x := ui.Box().Key("x").Style(
+					style.Width(18),
+					style.Height(18),
+					style.Radius(5),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.NoShrink(true),
+					style.Hover(style.Background(style.Palette.SurfacePressed)),
+				).Role(ui.RoleButton).Label("Close Tab")
+				x.Children(func() { ui.Text("×").Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted)) })
+				x.OnClick(func() {
+					if idx := t.indexOf(tb); idx >= 0 {
+						t.close(idx, false)
+					}
+				})
+			})
+		})
+	})
+	item.OnClick(func() {
+		if idx := t.indexOf(tb); idx >= 0 {
+			t.show(idx, true)
 		}
 	})
-	if item.Clicked() {
-		t.show(i, true)
-	}
 	item.ContextMenu(func(menu *ui.Menu) {
+		pinned := tb.pinnedSig.Peek()
 		label := "Pin Tab"
 		if pinned {
 			label = "Unpin Tab"
 		}
-		if menu.Item(label).Chosen() {
-			t.togglePin(i)
-		}
-		if menu.Item("Duplicate Tab").Chosen() {
+		menu.Item(label).OnClick(func() {
+			if idx := t.indexOf(tb); idx >= 0 {
+				t.togglePin(idx)
+			}
+		})
+		menu.Item("Duplicate Tab").OnClick(func() {
+			idx := t.indexOf(tb)
+			if idx < 0 {
+				return
+			}
 			u := tb.url
 			if tb.page != nil {
 				u = tb.page.URL()
 			}
 			t.mu.Lock()
-			d := &tab{id: t.newID(), url: u}
-			t.list = append(t.list[:i+1], append([]*tab{d}, t.list[i+1:]...)...)
+			d := t.newTabItem(u, "", false)
+			t.list = append(t.list[:idx+1], append([]*tab{d}, t.list[idx+1:]...)...)
 			t.mu.Unlock()
-			t.show(i+1, true)
-		}
-		if menu.Item("Reload").Chosen() && tb.page != nil {
-			tb.page.Reload()
-		}
+			t.show(idx+1, true)
+		})
+		menu.Item("Reload").OnClick(func() {
+			if tb.page != nil {
+				tb.page.Reload()
+			}
+		})
 		menu.Separator()
-		if menu.Item("Close Tab").Chosen() {
-			t.close(i, false)
-		}
-		if menu.Item("Close Other Tabs").Disabled(n < 2).Chosen() {
-			t.closeOthers(i)
-		}
+		menu.Item("Close Tab").OnClick(func() {
+			if idx := t.indexOf(tb); idx >= 0 {
+				t.close(idx, false)
+			}
+		})
+		t.mu.Lock()
+		n := len(t.list)
+		t.mu.Unlock()
+		menu.Item("Close Other Tabs").Disabled(n < 2).OnClick(func() {
+			if idx := t.indexOf(tb); idx >= 0 {
+				t.closeOthers(idx)
+			}
+		})
 	})
 }
 

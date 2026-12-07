@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/appservice"
@@ -25,98 +26,117 @@ import (
 
 // createSites is the row of the app's sites under its name: a chip per
 // site and the Add button.
-func (a *App) createSites(c *ui.Context) {
+func (a *App) createSites() {
 	s := &a.create
 	if s.normalized == "" && s.local == "" {
 		return
 	}
-	p := design.Of(c)
+	p := design.Of()
 	// It folds away as the build starts, so the stage under it glides up.
-	kit.Arrive(ui.Column(c.Key("sites")).AlignItems(ui.Center).Gap(8).Margin(10, 0, 0, 0)).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Wrap().Children(func() {
+	kit.Arrive(ui.Column().Key("sites").Style(style.Align(style.Center), style.Gap(8), style.Margin(10, 0, 0, 0))).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Justify(style.Center), style.Wrap(true)).Children(func() {
 			if s.isGroup() {
-				a.siteChip(c.Key("main"), a.createMainIcon(), s.mainName(), nil)
+				a.siteChip(a.createMainIcon(), s.mainName(), nil).Key("main")
 				for i := range s.more {
 					i := i
 					site := s.more[i]
-					a.siteChip(c.Key("m-"+site.key()), a.siteIcon(site), a.createSiteName(i), func() {
+					a.siteChip(a.siteIcon(site), a.createSiteName(i), func() {
 						s.more = append(s.more[:i:i], s.more[i+1:]...)
 						a.syncCreateGroup()
-					})
+						a.bump()
+					}).Key(site.key())
 				}
 			}
 			if len(s.more)+1 < config.MaxGroupMembers {
-				a.addSiteButton(c, p)
+				a.addSiteButton(p)
 			}
 		})
 		if s.addingAddr {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				f := kit.TextField(c.Key("more-addr"), &s.moreAddr, T("group.addr"), kit.FieldOpts{Placeholder: T("group.addr")}).Width(260).AutoFocus()
-				if (f.Submitted() || kit.Button(c.Key("more-add"), T("group.addr.add"), kit.ButtonOpts{Variant: kit.Primary,
-					Disabled: strings.TrimSpace(s.moreAddr) == ""}).Clicked()) && strings.TrimSpace(s.moreAddr) != "" {
-					a.addCreateURL(s.moreAddr)
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				hasAddr := ui.NewSignal(strings.TrimSpace(s.moreAddr) != "")
+				submit := func() {
+					if strings.TrimSpace(s.moreAddr) != "" {
+						a.addCreateURL(s.moreAddr)
+						a.bump()
+					}
 				}
-				if kit.IconButton(c.Key("more-x"), icons.Close, T("common.cancel")).Clicked() {
+				kit.TextField(&s.moreAddr, T("group.addr"), kit.FieldOpts{Placeholder: T("group.addr"), OnSubmit: submit}).
+					Key("more-addr").Style(style.Width(260)).AutoFocus().OnChange(func() {
+					hasAddr.Set(strings.TrimSpace(s.moreAddr) != "")
+				})
+				ui.Dynamic(func() {
+					kit.Button(T("group.addr.add"), kit.ButtonOpts{Variant: kit.Primary,
+						Disabled: !hasAddr.Get()}).Key("more-add").OnClick(submit)
+				})
+				kit.IconButton(icons.Close, T("common.cancel")).Key("more-x").OnClick(func() {
 					s.addingAddr, s.moreAddr = false, ""
-				}
+					a.bump()
+				})
 			})
 		}
 	})
 }
 
 // siteChip is a site of the group: its icon and name, × to remove it.
-func (a *App) siteChip(c *ui.Context, icon []byte, name string, remove func()) {
-	p := design.Of(c)
-	chip := ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 10, 4, 4).Radius(999).Background(p.Hover).MaxWidth(180)
+func (a *App) siteChip(icon []byte, name string, remove func()) ui.Element {
+	p := design.Of()
+	chip := ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Padding(4, 10, 4, 4), style.Radius(999), style.Background(p.Hover), style.MaxWidth(180))
 	chip.Children(func() {
-		kit.AppIcon(c, icon, name, 20)
-		ui.Text(c, name).FontSize(design.FontSmall).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine().MinWidth(0).Shrink(1)
+		kit.AppIcon(icon, name, 20)
+		ui.Text(name).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Text), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 		if remove != nil {
-			x := ui.ButtonBase(c.Key("x")).Label(T("sites.remove")).Size(16, 16).Center().Radius(8).Cursor(ui.CursorPointer)
-			if x.Hovered() {
-				x.Background(p.Pressed)
-			}
-			x.Children(func() { kit.Glyph(c, icons.Close, 10, p.TextSecondary) })
-			if x.Clicked() {
+			x := ui.ButtonBase().Key("x").Label(T("sites.remove")).Style(
+				style.Width(16), style.Height(16),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Radius(8), style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(p.Pressed)),
+			)
+			x.Children(func() { kit.Glyph(icons.Close, 10, p.TextSecondary) })
+			x.OnClick(func() {
 				remove()
-			}
+			})
 		}
 	})
+	return chip
 }
 
 // addSiteButton opens the menu of sites to add: Library apps, or an
 // address.
-func (a *App) addSiteButton(c *ui.Context, p *design.Palette) {
+func (a *App) addSiteButton(p *design.Palette) {
 	s := &a.create
 	label := T("create.addSite")
 	if s.isGroup() {
 		label = T("sites.add")
 	}
-	btn := ui.ButtonBase(c.Key("add-site")).Label(label).Row().Gap(5).AlignItems(ui.Center).Padding(5, 10).Radius(999).
-		Cursor(ui.CursorPointer).Border(1, p.Divider)
-	if btn.Hovered() || btn.FocusVisible() {
-		btn.Background(p.Hover)
-	}
+	btn := ui.ButtonBase().Key("add-site").Label(label).Style(
+		style.Direction(style.Horizontal), style.Gap(5), style.Align(style.Center),
+		style.Padding(5, 10), style.Radius(999), style.Cursor(style.CursorPointer),
+		style.BorderWidth(1), style.BorderColor(p.Divider),
+		style.Hover(style.Background(p.Hover)),
+		style.FocusVisible(style.Background(p.Hover)),
+	)
 	btn.Children(func() {
-		kit.Glyph(c, icons.Plus, 12, p.Accent)
-		ui.Text(c, label).FontSize(design.FontSmall).FontWeight(design.WeightMedium).TextColor(p.Accent)
+		kit.Glyph(icons.Plus, 12, p.Accent)
+		ui.Text(label).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Accent))
 	})
 	btn.Menu(func(m *ui.Menu) {
-		if m.Item(T("create.addSite.paste")).Chosen() {
+		m.Item(T("create.addSite.paste")).OnClick(func() {
 			s.addingAddr = true
-		}
-		if m.Item(T("create.addSite.folder")).Chosen() {
+			a.bump()
+		})
+		m.Item(T("create.addSite.folder")).OnClick(func() {
 			a.pickLocalSite(true, a.addCreateLocal)
-		}
-		if m.Item(T("create.addSite.file")).Chosen() {
+		})
+		m.Item(T("create.addSite.file")).OnClick(func() {
 			a.pickLocalSite(false, a.addCreateLocal)
-		}
+		})
 		// A site already in the app can come again: another account of it.
 		cands := a.groupCandidates()
 		if len(cands) > 0 {
 			m.Separator()
 			for _, pr := range cands {
-				if m.Item(pr.Config.App.Name).Chosen() {
+				pr := pr
+				m.Item(pr.Config.App.Name).OnClick(func() {
 					x := newCreateSite(createSite{projectID: pr.ID, name: pr.Config.App.Name})
 					if pr.Config.App.Source.Type == config.SourceURL {
 						x.url = pr.Config.App.Source.Value
@@ -125,7 +145,8 @@ func (a *App) addSiteButton(c *ui.Context, p *design.Palette) {
 					}
 					s.more = append(s.more, x)
 					a.syncCreateGroup()
-				}
+					a.bump()
+				})
 			}
 		}
 	})
@@ -172,6 +193,7 @@ func (a *App) addCreateURL(raw string) {
 				}
 			}
 			a.syncCreateGroup()
+			a.bump()
 		})
 	}()
 }
@@ -195,7 +217,7 @@ func (a *App) pickLocalSite(dir bool, add func(path string)) {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.win.Update(func() { add(paths[0]) })
+		a.win.Update(func() { add(paths[0]); a.bump() })
 	}()
 }
 

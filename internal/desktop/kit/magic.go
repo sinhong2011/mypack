@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -28,7 +29,7 @@ type MagicOpts struct {
 	// shows a finished build at rest, with no outro.
 	DoneAt  time.Time
 	Settled bool
-	Tint    ui.Color
+	Tint    style.Color
 }
 
 const (
@@ -43,10 +44,10 @@ const (
 var magicEpoch = time.Now()
 
 // MagicIcon draws the icon in a box with room around it for the sparkles.
-func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
+func MagicIcon(o MagicOpts) ui.Element {
 	s := o.Size
 	m := s * 0.38 // room for sparkles to fly
-	reduced := Reduced(c)
+	reduced := Reduced()
 	done := !o.DoneAt.IsZero() || o.Settled
 	// since is how long ago t was at now (forever for none, or settled).
 	since := func(now, t time.Time) float64 {
@@ -55,34 +56,13 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 		}
 		return now.Sub(t).Seconds()
 	}
-	dt := since(time.Now(), o.DoneAt)
 
-	outer := ui.Box(c.Key("magic")).Size(s+2*m, s+2*m).Shrink(0).AccessHidden(true)
+	outer := ui.Box().Key("magic").Style(style.Width(s+2*m), style.Height(s+2*m), style.NoShrink(true)).AccessHidden(true)
 	target := float32(min(1, max(0, o.Level)))
 	if done {
 		target = 1
 	}
-	lift := design.SpringPop
-	if reduced {
-		lift = ui.Animation{Duration: time.Millisecond}
-	}
-	lvl := outer.AnimateTo("level", target, lift)
-	if !reduced && math.Abs(float64(lvl-target)) > 0.001 {
-		c.After(16 * time.Millisecond) // the liquid springs up
-	}
-
-	// The icon pops when the build is done.
-	scale := float32(1)
-	if !reduced && dt < popDur2 {
-		k := float32(dt / popDur2)
-		scale = 0.94 + 0.06*easeOutBack(k)
-		if k < 0.18 {
-			scale = 1 - 0.06*(k/0.18)
-		}
-	}
-	if scale != 1 {
-		c.After(16 * time.Millisecond) // the pop
-	}
+	lvl := target
 
 	outer.Draw(func(pt *ui.Painter, r ui.Rect) {
 		// A soft glow of the icon's color breathes behind it.
@@ -99,11 +79,8 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 			{At: 0, Color: design.Fade(o.Tint, a)}, {At: 1, Color: design.Fade(o.Tint, 0)}}}, 0)
 	})
 	outer.Children(func() {
-		ic := AppIconOpts(c, o.Icon, o.Name, s, IconOpts{Shadow: true})
-		ic.Absolute().Left(m).Top(m)
-		if scale != 1 {
-			ic.Scale(scale, scale)
-		}
+		ic := AppIconOpts(o.Icon, o.Name, s, IconOpts{Shadow: true})
+		ic.Style(style.Position(style.Absolute), style.Left(m), style.Top(m))
 	})
 	outer.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 		now := pt.Now()
@@ -111,7 +88,15 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 		dt := since(now, o.DoneAt)
 		landed := since(now, o.LandedAt)
 		if !reduced && (!done || dt < outroDur || landed < landDur) {
-			pt.AnimationFrame()
+			pt.RepaintNext()
+		}
+		scale := float32(1)
+		if !reduced && dt < popDur2 {
+			k := float32(dt / popDur2)
+			scale = 0.94 + 0.06*easeOutBack(k)
+			if k < 0.18 {
+				scale = 1 - 0.06*(k/0.18)
+			}
 		}
 		ir := ui.Rect{X: r.X + m, Y: r.Y + m, W: s, H: s}
 		if scale != 1 {
@@ -143,15 +128,15 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 					veil.LineTo(x, wave(x))
 				}
 				veil.Close()
-				pt.FillPath(veil, ui.RGBA(22, 22, 28, 0.72))
-				pt.FillPath(veil, ui.RGBA(255, 255, 255, 0.06))
+				pt.FillPath(veil, style.RGBA(22, 22, 28, 0.72))
+				pt.FillPath(veil, style.RGBA(255, 255, 255, 0.06))
 				// A shimmer glides across the veil.
 				if !reduced {
 					sh := float32(math.Mod(t*0.55, 1.4)) - 0.2
 					pt.FillPathGradient(veil, ui.LinearGradient{Angle: 110, Stops: []ui.GradientStop{
-						{At: clamp01(sh - 0.18), Color: ui.RGBA(255, 255, 255, 0)},
-						{At: clamp01(sh), Color: ui.RGBA(255, 255, 255, 0.13)},
-						{At: clamp01(sh + 0.18), Color: ui.RGBA(255, 255, 255, 0)}}})
+						{At: clamp01(sh - 0.18), Color: style.RGBA(255, 255, 255, 0)},
+						{At: clamp01(sh), Color: style.RGBA(255, 255, 255, 0.13)},
+						{At: clamp01(sh + 0.18), Color: style.RGBA(255, 255, 255, 0)}}})
 				}
 				// The waterline catches the light.
 				line := &ui.Path{}
@@ -162,14 +147,14 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 						line.LineTo(x, wave(x))
 					}
 				}
-				pt.StrokePath(line, 1.6*k, ui.RGBA(255, 255, 255, 0.75))
+				pt.StrokePath(line, 1.6*k, style.RGBA(255, 255, 255, 0.75))
 				// Bubbles rise through the color.
 				if !reduced && lvl > 0.04 {
 					for i := 0; i < 6; i++ {
 						f := float32(math.Mod(t*0.5+float64(i)/6, 1))
 						bx := ir.X + ir.W*(0.15+0.14*float32(i)) + 4*k*float32(math.Sin(t*3+float64(i)))
 						by := ir.Y + ir.H - (ir.Y+ir.H-surface)*f
-						pt.FillPath((&ui.Path{}).Circle(bx, by, 2.3*k), ui.RGBA(255, 255, 255, 0.5*(1-f)))
+						pt.FillPath((&ui.Path{}).Circle(bx, by, 2.3*k), style.RGBA(255, 255, 255, 0.5*(1-f)))
 					}
 				}
 			}
@@ -180,14 +165,14 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 				x := ir.X - ir.W*0.5 + f*ir.W*2
 				band := ui.Rect{X: x - ir.W*0.3, Y: ir.Y, W: ir.W * 0.6, H: ir.H}
 				pt.FillGradient(band, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-					{At: 0, Color: ui.RGBA(255, 255, 255, 0)}, {At: 0.5, Color: ui.RGBA(255, 255, 255, 0.55*(1-f))}, {At: 1, Color: ui.RGBA(255, 255, 255, 0)}}}, 0)
+					{At: 0, Color: style.RGBA(255, 255, 255, 0)}, {At: 0.5, Color: style.RGBA(255, 255, 255, 0.55*(1-f))}, {At: 1, Color: style.RGBA(255, 255, 255, 0)}}}, 0)
 			}
 		})
 		if reduced {
 			return
 		}
-		gold := ui.RGB(255, 211, 107)
-		white := ui.RGB(255, 255, 255)
+		gold := style.RGB(255, 211, 107)
+		white := style.RGB(255, 255, 255)
 		// Sparkles drift up off the waterline while the build runs.
 		if !done && lvl < 0.999 {
 			n0 := int(math.Floor((t - sparkLife) / sparkEvery))
@@ -246,7 +231,7 @@ func MagicIcon(c *ui.Context, o MagicOpts) ui.Element {
 }
 
 // sparkle draws a four-pointed star of radius rad, turned by rot.
-func sparkle(pt *ui.Painter, x, y, rad, rot float32, col ui.Color) {
+func sparkle(pt *ui.Painter, x, y, rad, rot float32, col style.Color) {
 	if rad <= 0.1 || col.A == 0 {
 		return
 	}

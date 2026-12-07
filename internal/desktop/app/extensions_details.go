@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/catalog"
@@ -33,6 +34,7 @@ func (a *App) openExtDetail(id, hubURL string) {
 	if e := a.installedByID(id); e != nil && len(e.Apps) > 0 {
 		a.ext.detail.pickApps = true
 	}
+	a.bump()
 }
 
 func (a *App) installedByID(id string) *userscript.Entry {
@@ -99,6 +101,7 @@ func (a *App) setExtApps(id string, apps []string) {
 		a.toastErr(err)
 	}
 	a.reloadInstalledExtensions()
+	a.bump()
 }
 
 func containsFold(list []string, s string) bool {
@@ -136,7 +139,7 @@ func grantLines(m userscript.Meta) []string {
 	return can
 }
 
-func (a *App) extDetailSheet(c *ui.Context) {
+func (a *App) extDetailSheet() {
 	d := &a.ext.detail
 	if !d.open {
 		return
@@ -166,14 +169,21 @@ func (a *App) extDetailSheet(c *ui.Context) {
 			desc = hub.Description
 		}
 	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("ext-detail"), &d.open, 560, func() {
+	p := design.Of()
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && d.open {
+			d.open = false
+			a.bump()
+		}
+	})
+	kit.Sheet(open, 560, func() {
 		// Header: icon, name, version · author, status.
-		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-			kit.Placeholder(c, name, 48)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, name).FontSize(design.FontTitle3).FontWeight(design.WeightBold).TextColor(p.Text).Role(ui.RoleHeading).
-					LetterSpacing(design.TrackTitle).SingleLine()
+		ui.Row().Style(style.Gap(14), style.Align(style.Center)).Children(func() {
+			kit.Placeholder(name, 48)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text(name).Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(p.Text), style.LetterSpacing(design.TrackTitle), style.SingleLine(true)).Role(ui.RoleHeading)
+
 				var sub []string
 				if m.Version != "" {
 					sub = append(sub, T("ext.detail.version", "v", m.Version))
@@ -186,7 +196,7 @@ func (a *App) extDetailSheet(c *ui.Context) {
 					sub = append(sub, author)
 				}
 				if len(sub) > 0 {
-					ui.Text(c, strings.Join(sub, " · ")).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine()
+					ui.Text(strings.Join(sub, " · ")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.SingleLine(true))
 				}
 			})
 			// Whether it is on is the switch below; no pill repeats it.
@@ -194,114 +204,121 @@ func (a *App) extDetailSheet(c *ui.Context) {
 		// What it is and where it comes from stay in view, above the
 		// scrolling part (the sheet's focus scrolls to its first switch).
 		if desc != "" {
-			kit.SheetBody(c, desc)
+			kit.SheetBody(desc)
 		}
 		if e != nil && e.Edited {
-			kit.Note(c, icons.Edit, T("ext.detail.edited"), kit.ToneAccent)
+			kit.Note(icons.Edit, T("ext.detail.edited"), kit.ToneAccent)
 		} else if hub != nil && (e == nil || a.extVerified(*e)) {
-			kit.Note(c, icons.Shield, T("ext.review.reviewed"), kit.ToneNeutral)
+			kit.Note(icons.Shield, T("ext.review.reviewed"), kit.ToneNeutral)
 		} else if hub != nil {
-			kit.Note(c, icons.Refresh, T("ext.detail.behindHub"), kit.ToneAccent)
+			kit.Note(icons.Refresh, T("ext.detail.behindHub"), kit.ToneAccent)
 		} else if e != nil {
-			kit.Note(c, icons.Warning, T("ext.detail.unreviewed"), kit.ToneWarning)
+			kit.Note(icons.Warning, T("ext.detail.unreviewed"), kit.ToneWarning)
 		}
-		ui.Scroll(c).MaxHeight(440).Children(func() {
-			ui.Column(c).Gap(14).Padding(0, 2, 2, 2).Children(func() {
+		ui.ScrollView().Style(style.MaxHeight(440)).Children(func() {
+			ui.Column().Style(style.Gap(14), style.Padding(0, 2, 2, 2)).Children(func() {
 				if e != nil {
-					a.extManageGroup(c, e)
+					a.extManageGroup(e)
 				}
-				a.extFactsGroup(c, e, hub, m)
+				a.extFactsGroup(e, hub, m)
 			})
 		})
 		// Footer actions.
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Margin(4, 0, 0, 0)).Children(func() {
 			if e != nil {
 				if d.confirmRemove {
-					ui.Text(c, T("ext.detail.removeAsk")).FontSize(design.FontSmall).TextColor(p.TextSecondary).Grow(1).MinWidth(0)
-					if kit.Button(c.Key("rm-no"), T("common.cancel"), kit.ButtonOpts{}).Clicked() {
+					ui.Text(T("ext.detail.removeAsk")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.Grow(1), style.MinWidth(0))
+					kit.Button(T("common.cancel"), kit.ButtonOpts{}).Key("rm-no").OnClick(func() {
 						d.confirmRemove = false
-					}
-					if kit.Button(c.Key("rm-yes"), T("ext.remove"), kit.ButtonOpts{Variant: kit.Danger}).Clicked() {
+						a.bump()
+					})
+					kit.Button(T("ext.remove"), kit.ButtonOpts{Variant: kit.Danger}).Key("rm-yes").OnClick(func() {
 						d.open = false
+						open.Set(false)
 						a.removeExtension(*e)
-					}
+					})
 					return
 				}
-				if kit.Button(c.Key("rm"), T("ext.remove"), kit.ButtonOpts{Icon: icons.Trash, Danger: true}).Clicked() {
+				kit.Button(T("ext.remove"), kit.ButtonOpts{Icon: icons.Trash, Danger: true}).Key("rm").OnClick(func() {
 					d.confirmRemove = true
-				}
-				ui.Spacer(c)
+					a.bump()
+				})
+				ui.Spacer()
 				if e.SourceURL != "" || hub != nil {
-					if kit.Button(c.Key("upd"), T("ext.detail.checkUpdate"), kit.ButtonOpts{Icon: icons.Refresh, Loading: a.extBusy(e.ID)}).Clicked() {
+					kit.Button(T("ext.detail.checkUpdate"), kit.ButtonOpts{Icon: icons.Refresh, Loading: a.extBusy(e.ID)}).Key("upd").OnClick(func() {
 						d.open = false
+						open.Set(false)
 						a.updateExtension(*e)
-					}
+					})
 				}
-				if kit.Button(c.Key("done"), T("ext.detail.done"), kit.ButtonOpts{Variant: kit.Primary}).MinWidth(84).Clicked() {
+				kit.Button(T("ext.detail.done"), kit.ButtonOpts{Variant: kit.Primary}).Key("done").Style(style.MinWidth(84)).OnClick(func() {
 					d.open = false
-				}
+					open.Set(false)
+					a.bump()
+				})
 				return
 			}
-			ui.Spacer(c)
-			if kit.Button(c.Key("close"), T("common.close"), kit.ButtonOpts{}).Clicked() {
+			ui.Spacer()
+			kit.Button(T("common.close"), kit.ButtonOpts{}).Key("close").OnClick(func() {
 				d.open = false
-			}
-			if kit.Button(c.Key("get"), T("ext.install"), kit.ButtonOpts{Variant: kit.Primary, Loading: a.extBusy(hub.URL)}).MinWidth(84).Clicked() {
+				open.Set(false)
+				a.bump()
+			})
+			kit.Button(T("ext.install"), kit.ButtonOpts{Variant: kit.Primary, Loading: a.extBusy(hub.URL)}).Key("get").Style(style.MinWidth(84)).OnClick(func() {
 				d.open = false
+				open.Set(false)
 				a.fetchForReview(hub.URL, hub.URL, hub.SHA256, true)
-			}
+			})
 		})
 	})
 }
 
 // extManageGroup: on/off and the apps it runs in.
-func (a *App) extManageGroup(c *ui.Context, e *userscript.Entry) {
+func (a *App) extManageGroup(e *userscript.Entry) {
+	c := ui.Current()
 	d := &a.ext.detail
-	kit.Group(c, T("ext.detail.manage"), func() {
-		kit.SettingRow(c, T("ext.detail.enabled"), T("ext.detail.enabled.desc"), func() {
+	kit.Group(T("ext.detail.manage"), func() {
+		kit.SettingRow(T("ext.detail.enabled"), T("ext.detail.enabled.desc"), func() {
 			on := e.Enabled
-			kit.Switch(c.Key("on"), &on, T("ext.enabled", "name", e.Name))
-			if on != e.Enabled {
+			kit.Switch(&on, T("ext.enabled", "name", e.Name)).Key("on").OnChange(func() {
 				a.setExtEnabled(e.ID, on)
-			}
+			})
 		})
-		kit.SettingBlock(c, T("ext.detail.apps"), T("ext.detail.apps.desc"), func() {
+		kit.SettingBlock(T("ext.detail.apps"), T("ext.detail.apps.desc"), func() {
 			sel := 0
 			if d.pickApps || len(e.Apps) > 0 {
 				sel = 1
 			}
-			old := sel
-			kit.Segmented(c.Key("scope"), &sel, []string{T("ext.scope.all"), T("ext.detail.apps.some")}, true)
-			if sel != old {
-				if sel == 0 {
-					d.pickApps = false
-					a.setExtApps(e.ID, nil)
-				} else {
-					d.pickApps = true
-				}
-			}
+			kit.Segmented(&sel, []string{T("ext.scope.all"), T("ext.detail.apps.some")}, true).Key("scope").OnChange(func() {
+				c.Post(func() {
+					if sel == 0 {
+						d.pickApps = false
+						a.setExtApps(e.ID, nil)
+					} else {
+						d.pickApps = true
+						a.bump()
+					}
+				})
+			})
 			if sel == 0 {
 				return
 			}
 			apps := a.scopeApps(e.Apps)
 			if len(apps) == 0 {
-				kit.Caption(c, T("ext.detail.apps.none"))
+				kit.Caption(T("ext.detail.apps.none"))
 				return
 			}
 			if len(e.Apps) == 0 {
-				kit.Caption(c, T("ext.detail.apps.pick"))
+				kit.Caption(T("ext.detail.apps.pick"))
 			}
-			ui.Column(c.Key("apps")).Gap(6).Margin(6, 0, 0, 0).Children(func() {
+			ui.Column().Key("apps").Style(style.Gap(6), style.Margin(6, 0, 0, 0)).Children(func() {
 				for _, ap := range apps {
 					ap := ap
-					ui.Row(c.Key(ap.id)).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row().Key(ap.id).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 						checked := containsFold(e.Apps, ap.id)
-						was := checked
-						kit.CheckboxLead(c.Key("cb"), &checked, ap.name, func() {
-							kit.AppIconOpts(c, ap.icon, ap.name, 18, kit.IconOpts{})
-						}).Grow(1).MinWidth(0)
-						ui.Text(c, ap.id).FontSize(design.FontCaption).TextColor(design.Of(c).TextTertiary).SingleLine()
-						if checked != was {
+						kit.CheckboxLead(&checked, ap.name, func() {
+							kit.AppIconOpts(ap.icon, ap.name, 18, kit.IconOpts{})
+						}).Key("cb").Style(style.Grow(1), style.MinWidth(0)).OnChange(func() {
 							var next []string
 							for _, x := range e.Apps {
 								if !strings.EqualFold(x, ap.id) {
@@ -317,7 +334,8 @@ func (a *App) extManageGroup(c *ui.Context, e *userscript.Entry) {
 								d.pickApps = true
 							}
 							a.setExtApps(e.ID, next)
-						}
+						})
+						ui.Text(ap.id).Style(style.FontSize(design.FontCaption), style.TextColor(design.Of().TextTertiary), style.SingleLine(true))
 					})
 				}
 			})
@@ -326,7 +344,7 @@ func (a *App) extManageGroup(c *ui.Context, e *userscript.Entry) {
 }
 
 // extFactsGroup: where it runs, what it may do, where it came from.
-func (a *App) extFactsGroup(c *ui.Context, e *userscript.Entry, hub *catalog.Script, m userscript.Meta) {
+func (a *App) extFactsGroup(e *userscript.Entry, hub *catalog.Script, m userscript.Meta) {
 	var rows [][2]string
 	sites := hub != nil && e == nil
 	if e != nil {
@@ -374,27 +392,27 @@ func (a *App) extFactsGroup(c *ui.Context, e *userscript.Entry, hub *catalog.Scr
 		}
 		rows = append(rows, [2]string{T("ext.detail.id"), e.ID})
 	}
-	kit.Group(c, T("ext.detail.about"), func() {
-		kit.KeyValues(c, rows, map[int]bool{})
+	kit.Group(T("ext.detail.about"), func() {
+		kit.KeyValues(rows, map[int]bool{})
 	})
 	// Links: homepage, and the script on disk.
-	ui.Row(c).Gap(8).Wrap().Children(func() {
+	ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
 		home := m.Homepage
 		if home == "" && hub != nil {
 			home = hub.Homepage
 		}
 		if home != "" {
-			if kit.Button(c.Key("home"), T("ext.detail.homepage"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.External}).Clicked() {
+			kit.Button(T("ext.detail.homepage"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.External}).Key("home").OnClick(func() {
 				a.do(func(ctx context.Context) error { return a.svc.OpenURL(ctx, home) }, a.toastErr)
-			}
+			})
 		}
 		if e != nil {
-			if kit.Button(c.Key("code"), T("ext.detail.editCode"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Code}).Clicked() {
+			kit.Button(T("ext.detail.editCode"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Code}).Key("code").OnClick(func() {
 				a.openExtEditor(e.ID)
-			}
-			if kit.Button(c.Key("reveal"), T("ext.detail.reveal"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Folder}).Clicked() {
+			})
+			kit.Button(T("ext.detail.reveal"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Folder}).Key("reveal").OnClick(func() {
 				a.reveal(filepath.Join(userscript.Dir(), e.ID, "script.user.js"))
-			}
+			})
 		}
 	})
 }

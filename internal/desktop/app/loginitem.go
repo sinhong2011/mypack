@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"mypack.dev/mypack/internal/appservice"
 	"mypack.dev/mypack/internal/desktop/kit"
@@ -63,16 +63,17 @@ func (a *App) setOpenAtLogin(on bool) {
 }
 
 // openAtLoginRow is the switch in Settings › General.
-func (a *App) openAtLoginRow(c *ui.Context) {
+func (a *App) openAtLoginRow() {
 	l := &a.set.login
 	if !l.known {
 		return
 	}
-	kit.SettingIconRow(c, icons.Power, ui.Color{}, T("settings.openAtLogin"), T("settings.openAtLogin.desc"), func() {
+	kit.SettingIconRow(icons.Power, s.Color{}, T("settings.openAtLogin"), T("settings.openAtLogin.desc"), func() {
 		v := l.on
-		kit.Switch(c.Key("login"), &v, T("settings.openAtLogin"))
-		if v != l.on && !l.busy {
-			a.setOpenAtLogin(v)
-		}
+		kit.Switch(&v, T("settings.openAtLogin")).Key("login").OnChange(func() {
+			if !l.busy {
+				a.setOpenAtLogin(!l.on)
+			}
+		})
 	})
 }

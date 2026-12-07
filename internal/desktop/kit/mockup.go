@@ -3,6 +3,7 @@ package kit
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -13,11 +14,11 @@ import (
 type MockupOpts struct {
 	Icon     []byte
 	Name     string
-	Tint     ui.Color // the site's theme colour
-	Seamless bool     // title bar: seamless (traffic lights over a tinted strip) or standard
-	Glass    bool     // with Seamless: the strip is glass over the page, which runs under it
-	Dark     bool     // the app's appearance
-	W, H     int      // window size in points (Fill: Maximized)
+	Tint     style.Color // the site's theme colour
+	Seamless bool        // title bar: seamless (traffic lights over a tinted strip) or standard
+	Glass    bool        // with Seamless: the strip is glass over the page, which runs under it
+	Dark     bool        // the app's appearance
+	W, H     int         // window size in points (Fill: Maximized)
 	Fill     bool
 	Tray     bool // keeps running in the menu bar
 	Height   float32
@@ -42,19 +43,21 @@ type MockupSite struct {
 // a menu-bar glyph when it keeps running there. Every change morphs on a
 // spring. Launched, the window springs open as it appears (the result of
 // a build: the app, opened).
-func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
-	p := design.Of(c)
+func AppMockup(o MockupOpts) ui.Element {
+	p := design.Of()
 	art := artFor(o.Icon)
 	tint := o.Tint
 	if tint.A == 0 {
 		tint, _ = PlaceholderColors(o.Name)
 	}
 	tint.A = 255
-	e := ui.Box(c).FillWidth().Height(o.Height).Role(ui.RoleImage).Label(o.Name)
+	e := ui.Box().Style(style.Width(style.Fill), style.Height(o.Height)).Role(ui.RoleImage).Label(o.Name)
 	if o.Launched {
-		e.Transition(ui.ElementTransition{Animation: &design.Spring, Enter: &ui.Motion{Scale: 0.82, Y: 18}})
+		e.Style(
+			style.Enter(style.Scale(0.82), style.Y(18), style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true, Opacity: true}),
+		)
 	}
-	// Springs toward the settings.
 	fw, fh := float32(o.W)/1600, float32(o.H)/1000
 	if o.Fill {
 		fw, fh = 1, 1
@@ -65,15 +68,15 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 		}
 		return 0
 	}
-	sw := e.AnimateTo("w", min(fw, 1), design.SpringSoft)
-	sh := e.AnimateTo("h", min(fh, 1), design.SpringSoft)
-	seam := e.AnimateTo("seam", b2f(o.Seamless), design.SpringSoft)
-	glassK := e.AnimateTo("glass", b2f(o.Seamless && o.Glass), design.SpringSoft)
-	dark := e.AnimateTo("dark", b2f(o.Dark), design.SpringSoft)
+	sw := min(fw, 1)
+	sh := min(fh, 1)
+	seam := b2f(o.Seamless)
+	glassK := b2f(o.Seamless && o.Glass)
+	dark := b2f(o.Dark)
 	menubar := o.Mode == "menubar"
-	tray := e.AnimateTo("tray", b2f(o.Tray || menubar), design.Spring)
+	tray := b2f(o.Tray || menubar)
 	// The window's place on the desktop, as fractions of the stage, per
-	// mode; every change springs.
+	// mode.
 	var tx, ty, tw, th float32 // target, in fractions of the stage
 	switch o.Mode {
 	case "compact":
@@ -91,13 +94,12 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 	default:
 		tw, th = -1, -1 // the window: sized by W/H below
 	}
-	isWin := b2f(tw < 0)
-	win := e.AnimateTo("win", isWin, design.SpringSoft)
-	px := e.AnimateTo("px", max(tx, 0), design.SpringSoft)
-	py := e.AnimateTo("py", max(ty, 0), design.SpringSoft)
-	pw := e.AnimateTo("pw", max(tw, 0.01), design.SpringSoft)
-	ph := e.AnimateTo("ph", max(th, 0.01), design.SpringSoft)
-	chromeK := e.AnimateTo("chrome", 1-b2f(menubar), design.SpringSoft)
+	win := b2f(tw < 0)
+	px := max(tx, 0)
+	py := max(ty, 0)
+	pw := max(tw, 0.01)
+	ph := max(th, 0.01)
+	chromeK := 1 - b2f(menubar)
 	var rail []*iconArt
 	if len(o.Rail) > 1 {
 		for _, s := range o.Rail {
@@ -105,7 +107,7 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 		}
 	}
 	e.Draw(func(pt *ui.Painter, r ui.Rect) {
-		mix := func(a, b ui.Color, k float32) ui.Color { return a.Mix(b, k) }
+		mix := func(a, b style.Color, k float32) style.Color { return a.Mix(b, k) }
 		// The stage IS the desktop: a soft wallpaper tinted by the site's
 		// colour fills it edge to edge (no screen outline, no nested frames),
 		// with a translucent menu bar along the top. The window floats on it.
@@ -132,14 +134,14 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 			}, 0)
 			// Two soft blooms: the hue upper left, a lighter wash lower
 			// right, so the window floats over light rather than a flat fill.
-			bloom := func(x, y, rad float32, col ui.Color) {
+			bloom := func(x, y, rad float32, col style.Color) {
 				pt.Shadow(ui.Rect{X: x, Y: y, W: 1, H: 1}, 0, 0, 0, rad, rad*0.35, col)
 			}
 			bloom(r.X+r.W*0.18, r.Y+r.H*0.22, r.H*0.55, hue.Alpha(glow))
-			bloom(r.X+r.W*0.86, r.Y+r.H*0.92, r.H*0.5, mix(hue, ui.Hex("#ffffff"), 0.45).Alpha(glow*0.6))
+			bloom(r.X+r.W*0.86, r.Y+r.H*0.92, r.H*0.5, mix(hue, style.Hex("#ffffff"), 0.45).Alpha(glow*0.6))
 			// The menu bar, with the app's glyph when it keeps running there.
 			barH := float32(16)
-			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: barH}, mix(ui.RGBA(255, 255, 255, 0.45), ui.RGBA(255, 255, 255, 0.06), b2f(p.Dark)), 0)
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: barH}, mix(style.RGBA(255, 255, 255, 0.45), style.RGBA(255, 255, 255, 0.06), b2f(p.Dark)), 0)
 			if tray > 0.01 {
 				gx, gy := r.X+r.W-30, r.Y+4
 				pt.FillPath(roundRect(gx, gy+(1-tray)*-8, 8, 8, 2), design.Fade(hue, tray))
@@ -166,12 +168,12 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 		if o.Mode == "sidebar" {
 			rad = 9 * win
 		}
-		paper := mix(ui.Hex("#ffffff"), ui.Hex("#1e2635"), dark)
-		chrome := mix(ui.Hex("#eceef2"), ui.Hex("#283142"), dark)
-		ink := mix(ui.RGBA(14, 23, 38, .55), ui.RGBA(238, 243, 251, .65), dark)
-		line := mix(ui.RGBA(14, 40, 90, .08), ui.RGBA(255, 255, 255, .09), dark)
+		paper := mix(style.Hex("#ffffff"), style.Hex("#1e2635"), dark)
+		chrome := mix(style.Hex("#eceef2"), style.Hex("#283142"), dark)
+		ink := mix(style.RGBA(14, 23, 38, .55), style.RGBA(238, 243, 251, .65), dark)
+		line := mix(style.RGBA(14, 40, 90, .08), style.RGBA(255, 255, 255, .09), dark)
 		winPath := roundRect(wx, wy, ww, wh, rad)
-		pt.Shadow(ui.Rect{X: wx, Y: wy, W: ww, H: wh}, rad, 0, 8, 22, -4, ui.RGBA(11, 42, 107, 0.16))
+		pt.Shadow(ui.Rect{X: wx, Y: wy, W: ww, H: wh}, rad, 0, 8, 22, -4, style.RGBA(11, 42, 107, 0.16))
 		pt.FillPath(winPath, paper)
 		pt.ClipPath(winPath, func() {
 			barH := float32(24) * chromeK
@@ -181,13 +183,13 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 			if std > 0.01 {
 				pt.Fill(ui.Rect{X: wx, Y: wy, W: ww, H: barH}, design.Fade(chrome, std), 0)
 				pt.Fill(ui.Rect{X: wx, Y: wy + barH, W: ww, H: 1}, design.Fade(line, std), 0)
-				span := ui.Span{Text: o.Name, Size: 9.5, Weight: 600, Color: design.Fade(ink, std)}
-				tw, th := pt.MeasureText(0, span)
+				layout := pt.ShapeText(o.Name, style.Of(style.FontSize(9.5), style.FontWeight(600)), 0)
+				tw, th := layout.Width, layout.Height
 				iconS := float32(12)
 				total := iconS + 5 + tw
 				tx := wx + (ww-total)/2
 				drawIcon(pt, art, o.Name, tx, wy+(barH-iconS)/2, iconS)
-				pt.RichText(tx+iconS+5, wy+(barH-th)/2, tw+4, span)
+				pt.Text(layout, tx+iconS+5, wy+(barH-th)/2, design.Fade(ink, std))
 			}
 			// A group's rail: its sites' icons down the left (a row along
 			// the top in the menu-bar panel).
@@ -195,7 +197,7 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 			top := wy + barH*std
 			if len(rail) > 1 {
 				const ic, gap = float32(13), float32(7)
-				railBg := mix(ui.Hex("#f1f2f5"), ui.Hex("#232b3a"), dark)
+				railBg := mix(style.Hex("#f1f2f5"), style.Hex("#232b3a"), dark)
 				if menubar {
 					rh := ic + 12
 					pt.Fill(ui.Rect{X: wx, Y: top, W: ww, H: rh}, railBg, 0)
@@ -227,7 +229,7 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 			headTop := top
 			headH := float32(46) + barH*seam
 			pt.Fill(ui.Rect{X: cx, Y: headTop, W: cw, H: headH}, design.Fade(tint, 0.92), 0)
-			pt.FillPath(roundRect(cx+16, headTop+headH-24, min(140, cw*0.4), 8, 4), ui.RGBA(255, 255, 255, 0.85))
+			pt.FillPath(roundRect(cx+16, headTop+headH-24, min(140, cw*0.4), 8, 4), style.RGBA(255, 255, 255, 0.85))
 			y := headTop + headH + 14
 			for _, f := range []float32{0.72, 0.5, 0.62, 0.4, 0.56, 0.66, 0.48, 0.6} {
 				if y+7 > wy+wh-8 {
@@ -239,13 +241,13 @@ func AppMockup(c *ui.Context, o MockupOpts) ui.Element {
 			// Glass: the page runs under the bar, frosted and lit along its
 			// rim, a line of it showing through.
 			if g := glassK * chromeK; g > 0.01 {
-				pt.FillPath(roundRect(cx+ww*0.32, wy+barH*0.3, min(120, cw*0.36), 7, 3.5), design.Fade(ui.RGBA(255, 255, 255, 0.9), g))
-				pt.Fill(ui.Rect{X: wx, Y: wy, W: ww, H: barH}, design.Fade(mix(ui.RGBA(255, 255, 255, 0.45), ui.RGBA(30, 38, 53, 0.5), dark), g), 0)
-				pt.Fill(ui.Rect{X: wx, Y: wy + barH - 0.5, W: ww, H: 0.5}, design.Fade(ui.RGBA(255, 255, 255, 0.7), g), 0)
+				pt.FillPath(roundRect(cx+ww*0.32, wy+barH*0.3, min(120, cw*0.36), 7, 3.5), design.Fade(style.RGBA(255, 255, 255, 0.9), g))
+				pt.Fill(ui.Rect{X: wx, Y: wy, W: ww, H: barH}, design.Fade(mix(style.RGBA(255, 255, 255, 0.45), style.RGBA(30, 38, 53, 0.5), dark), g), 0)
+				pt.Fill(ui.Rect{X: wx, Y: wy + barH - 0.5, W: ww, H: 0.5}, design.Fade(style.RGBA(255, 255, 255, 0.7), g), 0)
 			}
 			// Traffic lights over either bar (a menu-bar panel has none).
 			if chromeK > 0.05 {
-				for i, col := range []ui.Color{ui.Hex("#ff5f57"), ui.Hex("#febc2e"), ui.Hex("#28c840")} {
+				for i, col := range []style.Color{style.Hex("#ff5f57"), style.Hex("#febc2e"), style.Hex("#28c840")} {
 					pt.FillPath((&ui.Path{}).Circle(wx+12+float32(i)*10, wy+barH/2, 3.4), design.Fade(col, chromeK))
 				}
 			}
@@ -268,14 +270,15 @@ func drawIcon(pt *ui.Painter, art *iconArt, name string, x, y, s float32) {
 		pt.FillGradient(ui.Rect{X: x, Y: y, W: s, H: s}, ui.LinearGradient{From: top, To: bottom, Angle: 180}, 0)
 		l := sceneLetter(name, "")
 		size := s * 0.6
-		pt.RichText(x+(s-size*0.62)/2, y+s*0.14, s, ui.Span{Text: l, Size: size, Weight: 700, Color: ui.RGB(255, 255, 255)})
+		layout := pt.ShapeText(l, style.Of(style.FontSize(size), style.FontWeight(700)), s)
+		pt.Text(layout, x+(s-size*0.62)/2, y+s*0.14, style.RGB(255, 255, 255))
 	})
 }
 
 var _ = math.Pi
 
 // chroma is a colour's max−min channel spread: near 0 for greys.
-func chroma(c ui.Color) int {
+func chroma(c style.Color) int {
 	hi := max(c.R, c.G, c.B)
 	lo := min(c.R, c.G, c.B)
 	return int(hi) - int(lo)

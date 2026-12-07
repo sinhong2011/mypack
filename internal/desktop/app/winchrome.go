@@ -4,7 +4,6 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/kit"
 )
@@ -33,7 +32,9 @@ func windowOrder() []string {
 // watchWindowChrome redraws w when its controls change look: maximized or
 // restored, focused or not.
 func (a *App) watchWindowChrome(w *mygo.Window, extra ...func()) {
-	redraw := func() { w.Invalidate() }
+	redraw := func() {
+		a.bump()
+	}
 	w.OnFocus(func() {
 		a.installMenu()
 		for _, f := range extra {
@@ -50,11 +51,11 @@ func (a *App) watchWindowChrome(w *mygo.Window, extra ...func()) {
 }
 
 // windowButtons draws w's controls at the end of a toolbar row.
-func windowButtons(c *ui.Context, w *mygo.Window) {
+func windowButtons(w *mygo.Window) {
 	if !ownWindowButtons || w == nil {
 		return
 	}
-	kit.WindowButtons(c, kit.WindowControls{
+	kit.WindowButtons(kit.WindowControls{
 		Order:         windowOrder(),
 		Maximized:     w.IsMaximized(),
 		Active:        w.IsFocused(),

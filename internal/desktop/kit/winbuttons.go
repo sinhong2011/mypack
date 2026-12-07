@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -45,19 +46,18 @@ const (
 
 // WindowButtons draws the window controls as one cluster; it reports
 // nothing, as the buttons act through w's functions.
-func WindowButtons(c *ui.Context, w WindowControls) {
+func WindowButtons(w WindowControls) {
 	if len(w.Order) == 0 {
 		return
 	}
-	ui.Row(c.Key("winbtns")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Key("winbtns").Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		for _, name := range w.Order {
-			windowButton(c, name, w)
+			windowButton(name, w)
 		}
 	})
 }
 
-func windowButton(c *ui.Context, name string, w WindowControls) {
-	p := design.Of(c)
+func windowButton(name string, w WindowControls) {
 	glyph, label, act := glyphClose, w.CloseLabel, w.Close
 	switch name {
 	case "minimize":
@@ -71,35 +71,36 @@ func windowButton(c *ui.Context, name string, w WindowControls) {
 	default:
 		return
 	}
-	b := ui.ButtonBase(c.Key("win-"+name)).Label(label).Size(winButtonW, winButtonH).Radius(PillRadius(winButtonH)).
-		Center().Shrink(0).FocusRing(false).Transition(design.Transition(c))
+	fg := ldTextSecondary
+	if !w.Active {
+		fg = ldTextTertiary
+	}
+	hoverBg := s.LightDark(design.Light.Hover, design.Dark.Hover)
+	pressBg := s.LightDark(design.Light.Pressed, design.Dark.Pressed)
+	hoverFg := ldText
+	if name == "close" {
+		hoverBg = s.LightDark(design.Light.Danger, design.Dark.Danger)
+		pressBg = s.LightDark(design.Light.DangerHover, design.Dark.DangerHover)
+		hoverFg = s.Hex("#ffffff")
+	}
+	b := ui.ButtonBase().Key("win-"+name).Label(label).Style(
+		s.Width(winButtonW), s.Height(winButtonH),
+		s.Radius(PillRadius(winButtonH)),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.TextColor(fg),
+		s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+		s.FocusVisible(s.Background(hoverBg), s.TextColor(hoverFg)),
+		s.Pressed(s.Background(pressBg), s.TextColor(hoverFg)),
+		design.Transition(),
+	).FocusRing(false)
 	if name == "maximize" {
 		b.MaximizeButton() // snap layouts on hover, on Windows 11
 	}
-	fg := p.TextSecondary
-	if !w.Active {
-		fg = p.TextTertiary
-	}
-	hot := b.Hovered() || b.FocusVisible()
-	switch {
-	case name == "close" && b.Pressed():
-		b.Background(p.DangerHover)
-		fg = ui.Hex("#ffffff")
-	case name == "close" && hot:
-		b.Background(p.Danger)
-		fg = ui.Hex("#ffffff")
-	case b.Pressed():
-		b.Background(p.Pressed)
-		fg = p.Text
-	case hot:
-		b.Background(p.Hover)
-		fg = p.Text
-	}
 	b.Children(func() {
-		Glyph(c, glyph, 10, fg)
-		FocusMark(c, b.FocusVisible(), 9)
+		ui.Icon(glyph).Style(s.Width(10), s.Height(10))
+		FocusMark(b, 9)
 	})
-	if b.Clicked() && act != nil {
-		act()
+	if act != nil {
+		b.OnClick(act)
 	}
 }

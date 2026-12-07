@@ -4,11 +4,22 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
 	"mypack.dev/mypack/internal/desktop/kit"
 	"mypack.dev/mypack/internal/desktop/kit/icons"
+)
+
+var (
+	scFill         = style.LightDark(design.Light.Fill, design.Dark.Fill)
+	scBorder       = style.LightDark(design.Light.Border, design.Dark.Border)
+	scBorderStrong = style.LightDark(design.Light.BorderStrong, design.Dark.BorderStrong)
+	scTextTert     = style.LightDark(design.Light.TextTertiary, design.Dark.TextTertiary)
+	scWarning      = style.LightDark(design.Light.Warning, design.Dark.Warning)
+	scFieldRest    = style.LightDark(design.Light.FieldRest, design.Dark.FieldRest)
+	scRecBorder    = style.LightDark(design.Fade(design.Light.Text, 0.45), design.Fade(design.Dark.Text, 0.45))
 )
 
 // Keyboard shortcuts: the keys MyPack's menus and quick launcher answer.
@@ -150,9 +161,7 @@ func (a *App) resetShortcuts() {
 func (a *App) applyShortcuts() {
 	a.installMenu()
 	a.syncLauncherShortcut()
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 	a.redrawSettings()
 }
 
@@ -318,8 +327,8 @@ func (a *App) stopRecording() {
 
 // recordKey takes one key pressed while id records; it reports whether
 // it took it.
-func (a *App) recordKey(id string, ev ui.InputEvent) bool {
-	if a.set.recording != id || ev.Kind != ui.InputKeyDown {
+func (a *App) recordKey(id string, ev ui.KeyEvent) bool {
+	if a.set.recording != id {
 		return false
 	}
 	if ev.Mods == 0 {
@@ -338,7 +347,7 @@ func (a *App) recordKey(id string, ev ui.InputEvent) bool {
 	}
 	k := ev.Key
 	if k == ui.KeyUnknown {
-		k = ev.PhysicalKey
+		k = ev.Physical
 	}
 	acc, ok := accelFromKey(k, ev.Mods, isMac())
 	switch {
@@ -349,10 +358,12 @@ func (a *App) recordKey(id string, ev ui.InputEvent) bool {
 		if !isMac() {
 			a.set.recErr = T("shortcuts.needsModifier.other")
 		}
+		a.bump()
 		return true
 	}
 	if clash := a.shortcutClash(id, acc); clash != "" {
 		a.set.recErr = clash
+		a.bump()
 		return true
 	}
 	a.set.recErr = ""
@@ -367,12 +378,18 @@ func (a *App) setShortcutStop(id, acc string) {
 
 // keycaps draws a hotkey's keys one keycap each, as Settings › Shortcuts
 // and the reference show them.
-func keycaps(c *ui.Context, acc string) {
-	p := design.Of(c)
-	ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).AccessHidden(true).Children(func() {
+func keycaps(acc string) {
+	ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).AccessHidden(true).Children(func() {
 		for i, k := range kit.HotkeyParts(acc) {
-			ui.Text(c.Key(i), k).FontSize(design.FontCaption).FontWeight(design.WeightSemibold).TextColor(p.Text).
-				MinWidth(20).Height(20).PaddingX(5).Center().TextAlign(ui.Center).Radius(5).Background(p.Fill).Border(0.5, p.Border).SingleLine()
+			ui.Text(k).Key(i).Style(
+				style.FontSize(design.FontCaption),
+				style.FontWeight(style.Weight(design.WeightSemibold)),
+				style.TextColor(ldText),
+				style.MinWidth(20), style.Height(20), style.Padding(0, 5, 0, 5),
+				style.Align(style.Center), style.Justify(style.Center), style.TextAlign(style.Center),
+				style.Radius(5), style.Background(scFill), style.BorderWidth(0.5), style.BorderColor(scBorder),
+				style.SingleLine(true),
+			)
 		}
 	})
 }
@@ -381,103 +398,113 @@ func keycaps(c *ui.Context, acc string) {
 // keys as keycaps, or a dashed "Record Shortcut" when it has none. A click
 // records new keys (Esc gives up); ✕, on hover, turns it off. Why keys
 // were refused shows under it.
-func (a *App) shortcutRecorder(c *ui.Context, id string) {
-	p := design.Of(c)
-	s := &a.set
-	rec := s.recording == id
+func (a *App) shortcutRecorder(id string) {
+	st := &a.set
+	rec := st.recording == id
 	acc := a.accel(id)
 	d, _ := shortcutByID(id)
-	ui.Column(c.Key("rec-" + id)).Gap(4).AlignItems(ui.End).Shrink(0).Children(func() {
-		b := ui.ButtonBase(c.Key("field")).Label(T(d.label)).Description(kit.HotkeyText(acc)).Row().Width(156).Height(30).
-			PaddingX(8).Gap(4).Center().Radius(design.RadiusControl).Cursor(ui.CursorPointer).FocusRing(false).
-			Transition(design.Transition(c))
-		b.HandleInput(func(ev ui.InputEvent) bool { return a.recordKey(id, ev) })
-		hov := b.Hovered()
+	ui.Column().Key("rec-"+id).Style(style.Gap(4), style.Align(style.End), style.NoShrink(true)).Children(func() {
+		bHov := ui.NewSignal(false)
+		xHov := ui.NewSignal(false)
+		attrs := []style.Attr{
+			style.Direction(style.Horizontal),
+			style.Width(156), style.Height(30),
+			style.Padding(0, 8, 0, 8), style.Gap(4),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(design.RadiusControl), style.Cursor(style.CursorPointer),
+			design.Transition(),
+		}
 		switch {
 		case rec:
-			b.Border(1.5, design.Fade(p.Text, 0.45)).Background(p.Fill)
-			if b.Focused() {
-				s.recFocused = true
-			} else if s.recFocused {
-				a.stopRecording() // the focus went elsewhere: give up
-			} else {
-				b.Focus()
-			}
-		case s.recErr != "" && s.recErrID == id:
-			b.Border(1, p.Warning)
+			attrs = append(attrs, style.BorderWidth(1.5), style.BorderColor(scRecBorder), style.Background(scFill))
+		case st.recErr != "" && st.recErrID == id:
+			attrs = append(attrs, style.BorderWidth(1), style.BorderColor(scWarning))
 		case acc == "":
-			b.Border(1, p.BorderStrong).BorderStyle(ui.BorderDashed)
+			attrs = append(attrs, style.BorderWidth(1), style.BorderColor(scBorderStrong), style.BorderStyle(style.Dashed))
 		default:
-			b.Border(1, p.Border).Background(p.FieldRest)
+			attrs = append(attrs, style.BorderWidth(1), style.BorderColor(scBorder), style.Background(scFieldRest))
+		}
+		b := ui.ButtonBase().Key("field").Label(T(d.label)).Description(kit.HotkeyText(acc)).
+			Style(attrs...).FocusRing(false)
+		b.OnKey(func(ev ui.KeyEvent) bool { return a.recordKey(id, ev) })
+		b.OnHover(func(in bool) { bHov.Set(in) })
+		if rec {
+			b.AutoFocus()
+			b.OnFocus(func(f bool) {
+				if f {
+					st.recFocused = true
+				} else if st.recFocused {
+					a.stopRecording() // the focus went elsewhere: give up
+				}
+			})
+		} else {
+			b.OnClick(func() {
+				a.startRecording(id)
+			})
 		}
 		b.Children(func() {
 			switch {
 			case rec:
-				ui.Text(c, T("shortcuts.recording")).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine()
+				ui.Text(T("shortcuts.recording")).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.SingleLine(true))
 			case acc == "":
-				ui.Text(c, T("shortcuts.recordNew")).FontSize(design.FontSmall).TextColor(p.TextTertiary).SingleLine()
+				ui.Text(T("shortcuts.recordNew")).Style(style.FontSize(design.FontSmall), style.TextColor(scTextTert), style.SingleLine(true))
 			default:
-				keycaps(c, acc)
+				keycaps(acc)
 			}
 		})
-		if b.Clicked() && !rec {
-			a.startRecording(id)
-		}
 		// ✕ turns it off: over the field's right end, while hovered.
-		if acc != "" && !rec && (hov || s.recHover == id) {
-			ui.Box(c).Absolute().Top(0).Right(0).Height(30).Width(26).Center().Children(func() {
-				x := ui.ButtonBase(c.Key("off")).Label(T("shortcuts.turnOff")).Tooltip(T("shortcuts.turnOff")).Size(18, 18).Center().
-					Radius(9).Cursor(ui.CursorPointer).FocusRing(false)
-				s.recHover = ""
-				if x.Hovered() {
-					s.recHover = id
-				}
-				x.Children(func() { kit.Glyph(c, icons.Close, 11, p.TextTertiary) })
-				if x.Clicked() {
-					s.recErr = ""
+		ui.Show(func() bool { return acc != "" && !rec && (bHov.Get() || xHov.Get()) }, func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Height(30), style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				x := ui.ButtonBase().Key("off").Label(T("shortcuts.turnOff")).Tooltip(T("shortcuts.turnOff")).
+					Style(style.Width(18), style.Height(18), style.Align(style.Center), style.Justify(style.Center), style.Radius(9), style.Cursor(style.CursorPointer)).FocusRing(false)
+				x.OnHover(func(in bool) { xHov.Set(in) })
+				x.Children(func() { kit.Glyph(icons.Close, 11, scTextTert) })
+				x.OnClick(func() {
+					st.recErr = ""
 					a.setShortcut(id, "")
-				}
+				})
 			})
-		}
-		if s.recErr != "" && s.recErrID == id {
-			ui.Text(c, s.recErr).FontSize(design.FontCaption).TextColor(p.Warning).MaxWidth(220).TextAlign(ui.End)
+		})
+		if st.recErr != "" && st.recErrID == id {
+			ui.Text(st.recErr).Style(style.FontSize(design.FontCaption), style.TextColor(scWarning), style.MaxWidth(220), style.TextAlign(style.End))
 		}
 	})
 }
 
 // settingsShortcuts is Settings › Shortcuts: the keys that work anywhere
 // (the quick launcher's), then those of MyPack's menus.
-func (a *App) settingsShortcuts(c *ui.Context) {
-	s := &a.set
+func (a *App) settingsShortcuts() {
+	st := &a.set
 	row := func(d shortcutDef) {
 		label := T(d.label)
 		if d.id == scLauncher {
 			label = T("shortcuts.launcherKeys") // under the launcher's own row
 		}
-		kit.SettingRow(c.Key("sc-"+d.id), label, "", func() {
-			if a.shortcutCustomized(d.id) && s.recording != d.id {
-				if kit.IconButton(c.Key("reset"), icons.Undo, T("shortcuts.reset", "keys", kit.HotkeyText(d.def))).Size(24, 24).Clicked() {
-					s.recErr = ""
+		kit.SettingRow(label, "", func() {
+			if a.shortcutCustomized(d.id) && st.recording != d.id {
+				kit.IconButton(icons.Undo, T("shortcuts.reset", "keys", kit.HotkeyText(d.def))).Key("reset").
+					Style(style.Width(24), style.Height(24)).OnClick(func() {
+					st.recErr = ""
 					a.setShortcut(d.id, d.def)
-				}
+				})
 			}
-			a.shortcutRecorder(c, d.id)
+			a.shortcutRecorder(d.id)
 		})
 	}
-	kit.Group(c, T("shortcuts.group.global"), func() {
+	kit.Group(T("shortcuts.group.global"), func() {
 		on := a.launcherEnabled()
 		desc := T("shortcuts.launcher.desc")
-		if on && a.launcher.registered == "" && a.accel(scLauncher) != "" && s.recording != scLauncher {
+		if on && a.launcher.registered == "" && a.accel(scLauncher) != "" && st.recording != scLauncher {
 			desc = T("launcher.setting.taken", "keys", a.hotkey(scLauncher))
 		}
-		kit.SettingIconRow(c.Key("launcher"), icons.Search, ui.Color{}, T("launcher.setting"), desc, func() {
-			old := on
-			kit.Switch(c.Key("sw-launcher"), &on, T("launcher.setting"))
-			if on != old {
-				a.ui.LauncherOff = !on
+		kit.SettingIconRow(icons.Search, style.Color{}, T("launcher.setting"), desc, func() {
+			v := on
+			kit.Switch(&v, T("launcher.setting")).Key("sw-launcher").OnChange(func() {
+				a.ui.LauncherOff = !v
 				a.ui.save()
 				a.syncLauncherShortcut()
-			}
+				a.bump()
+			})
 		})
 		if on {
 			d, _ := shortcutByID(scLauncher)
@@ -491,7 +518,7 @@ func (a *App) settingsShortcuts(c *ui.Context) {
 			return
 		}
 		list := defs
-		kit.Group(c.Key("g-"+group), T(group), func() {
+		kit.Group(T(group), func() {
 			for _, d := range list {
 				row(d)
 			}
@@ -509,12 +536,12 @@ func (a *App) settingsShortcuts(c *ui.Context) {
 		defs = append(defs, d)
 	}
 	flush()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.Caption(c, T("shortcuts.hint")).Grow(1).MinWidth(0)
-		if kit.Button(c.Key("reset-all"), T("shortcuts.resetAll"), kit.ButtonOpts{Size: design.ControlSM, Disabled: len(a.ui.Shortcuts) == 0}).Clicked() {
-			s.recErr = ""
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		kit.Caption(T("shortcuts.hint")).Style(style.Grow(1), style.MinWidth(0))
+		kit.Button(T("shortcuts.resetAll"), kit.ButtonOpts{Size: design.ControlSM, Disabled: len(a.ui.Shortcuts) == 0}).Key("reset-all").OnClick(func() {
+			st.recErr = ""
 			a.resetShortcuts()
-		}
+		})
 	})
 }
 
@@ -525,6 +552,7 @@ func (a *App) showShortcuts() {
 	a.showWindow()
 	a.palette.open = false
 	a.dlg.shortcuts, a.dlg.shortcutsQuery = true, ""
+	a.bump()
 }
 
 type scLine struct{ label, keys string } // keys: an accelerator
@@ -608,77 +636,80 @@ func splitShortcuts(secs []scSection) int {
 // shortcutsSheet is Help › Keyboard Shortcuts: a filterable two-column
 // list of every key, drawn as keycaps, with what the modifier symbols
 // mean.
-func (a *App) shortcutsSheet(c *ui.Context) {
-	if !a.dlg.shortcuts {
-		return
-	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("dlg-shortcuts"), &a.dlg.shortcuts, 680, func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Size(32, 32).Center().Radius(9).Background(p.Fill).Shrink(0).Children(func() {
-				kit.Glyph(c, icons.Keyboard, 17, p.TextSecondary)
+func (a *App) shortcutsSheet() {
+	a.sheetFor(func() bool { return a.dlg.shortcuts }, func(v bool) { a.dlg.shortcuts = v }, 680, func() {
+		qSig := ui.NewSignal(a.dlg.shortcutsQuery)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Radius(9), style.Background(scFill), style.NoShrink(true)).Children(func() {
+				kit.Glyph(icons.Keyboard, 17, ldTextSec)
 			})
-			ui.Text(c, T("menu.shortcuts")).FontSize(design.FontTitle3).FontWeight(design.WeightBold).TextColor(p.Text).Role(ui.RoleHeading).
-				LetterSpacing(design.TrackTitle).Grow(1).MinWidth(0)
-			kit.SearchField(c.Key("filter"), &a.dlg.shortcutsQuery, T("shortcuts.filter"), nil, 200)
+			ui.Text(T("menu.shortcuts")).Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackTitle), style.Grow(1), style.MinWidth(0)).Role(ui.RoleHeading)
+			kit.SearchField(qSig, T("shortcuts.filter"), nil, 200)
 		})
-		secs := filterShortcuts(a.shortcutSections(), a.dlg.shortcutsQuery)
-		ui.Scroll(c).MaxHeight(440).Children(func() {
-			if len(secs) == 0 {
-				kit.Secondary(c, T("palette.empty")).Padding(24, 0)
-				return
-			}
-			split := splitShortcuts(secs)
-			ui.Row(c).Gap(28).AlignItems(ui.Start).Children(func() {
-				for col, part := range [][]scSection{secs[:split], secs[split:]} {
-					ui.Column(c.Key(col)).Grow(1).Basis(0).MinWidth(0).Gap(16).Children(func() {
-						for _, s := range part {
-							ui.Column(c.Key(s.title)).Gap(1).Children(func() {
-								kit.Eyebrow(c, s.title).Padding(0, 0, 4, 0)
-								for _, l := range s.lines {
-									ui.Row(c.Key(l.label)).Height(28).Gap(10).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, l.label).FontSize(design.FontBody).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
-										switch {
-										case l.keys == "":
-											ui.Text(c, T("shortcuts.none")).FontSize(design.FontSmall).TextColor(p.TextTertiary)
-										case strings.Contains(l.keys, "  "): // alternatives
-											ui.Row(c).Gap(6).Children(func() {
-												for _, k := range strings.Split(l.keys, "  ") {
-													keycaps(c.Key(k), k)
-												}
-											})
-										default:
-											keycaps(c, l.keys)
-										}
-									})
-								}
-							})
-						}
-					})
+		ui.ScrollView().Style(style.MaxHeight(440)).Children(func() {
+			ui.Dynamic(func() {
+				a.rev.Get()
+				q := qSig.Get()
+				a.dlg.shortcutsQuery = q
+				secs := filterShortcuts(a.shortcutSections(), q)
+				if len(secs) == 0 {
+					kit.Secondary(T("palette.empty")).Style(style.Padding(24, 0))
+					return
 				}
+				split := splitShortcuts(secs)
+				ui.Row().Style(style.Gap(28), style.Align(style.Start)).Children(func() {
+					for col, part := range [][]scSection{secs[:split], secs[split:]} {
+						ui.Column().Key(col).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(16)).Children(func() {
+							for _, s := range part {
+								ui.Column().Key(s.title).Style(style.Gap(1)).Children(func() {
+									kit.Eyebrow(s.title).Style(style.Padding(0, 0, 4, 0))
+									for _, l := range s.lines {
+										ui.Row().Key(l.label).Style(style.Height(28), style.Gap(10), style.Align(style.Center)).Children(func() {
+											ui.Text(l.label).Style(style.FontSize(design.FontBody), style.TextColor(ldText), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+											switch {
+											case l.keys == "":
+												ui.Text(T("shortcuts.none")).Style(style.FontSize(design.FontSmall), style.TextColor(scTextTert))
+											case strings.Contains(l.keys, "  "): // alternatives
+												ui.Row().Style(style.Gap(6)).Children(func() {
+													for _, k := range strings.Split(l.keys, "  ") {
+														keycaps(k)
+													}
+												})
+											default:
+												keycaps(l.keys)
+											}
+										})
+									}
+								})
+							}
+						})
+					}
+				})
 			})
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Margin(4, 0, 0, 0)).Children(func() {
 			// What the symbols mean, on the Mac's keyboards.
 			if isMac() {
-				ui.Row(c).Gap(12).Grow(1).MinWidth(0).Children(func() {
+				ui.Row().Style(style.Gap(12), style.Grow(1), style.MinWidth(0)).Children(func() {
 					for _, m := range [][2]string{{"⌘", "shortcuts.key.command"}, {"⌃", "shortcuts.key.control"}, {"⌥", "shortcuts.key.option"}, {"⇧", "shortcuts.key.shift"}} {
-						ui.Row(c.Key(m[0])).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, m[0]).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary)
-							kit.Caption(c, T(m[1]))
+						ui.Row().Key(m[0]).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+							ui.Text(m[0]).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldTextSec))
+							kit.Caption(T(m[1]))
 						})
 					}
 				})
 			} else {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
-			if kit.Button(c.Key("customize"), T("shortcuts.customize"), kit.ButtonOpts{Icon: icons.Sliders}).Clicked() {
+			kit.Button(T("shortcuts.customize"), kit.ButtonOpts{Icon: icons.Sliders}).Key("customize").OnClick(func() {
 				a.dlg.shortcuts = false
 				a.openSettings(paneShortcuts)
-			}
-			if kit.Button(c.Key("done"), T("common.close"), kit.ButtonOpts{Variant: kit.Primary}).MinWidth(84).Clicked() {
+				a.bump()
+			})
+			kit.Button(T("common.close"), kit.ButtonOpts{Variant: kit.Primary}).Key("done").Style(style.MinWidth(84)).OnClick(func() {
 				a.dlg.shortcuts = false
-			}
+				a.bump()
+			})
 		})
 	})
 }

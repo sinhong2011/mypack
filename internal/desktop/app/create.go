@@ -36,6 +36,7 @@ type createState struct {
 	metaFor     string
 	fetchingFor string
 	fetchSeq    int
+	cancelFetch func()
 
 	iconPNG    []byte
 	iconCustom bool
@@ -56,7 +57,7 @@ type createState struct {
 	autoInstall    bool   // install & open when the build succeeds
 	autoSet        bool   // autoInstall was seeded
 	focus          bool
-	urlHandle      ui.Handle
+	urlEl          ui.Element
 
 	// more are the sites added after the first: with any, the app is a
 	// group of all of them (app.group), in this order.
@@ -247,14 +248,22 @@ func (a *App) createDownloadHint() string {
 
 // maybeFetchMetadata debounces typing (400 ms), ignores stale results and
 // never overwrites a name the user edited (spec §9.5).
-func (a *App) maybeFetchMetadata(c *ui.Context) {
+func (a *App) maybeFetchMetadata() {
+	c := ui.Current()
 	s := &a.create
 	if s.normalized == "" || s.metaFor == s.normalized || s.fetchingFor == s.normalized {
 		return
 	}
 	wait := 400*time.Millisecond - time.Since(s.lastEdit)
+	if s.cancelFetch != nil {
+		s.cancelFetch()
+		s.cancelFetch = nil
+	}
 	if wait > 0 {
-		c.After(wait)
+		s.cancelFetch = c.After(wait, func() {
+			s.cancelFetch = nil
+			a.bump()
+		})
 		return
 	}
 	s.fetchSeq++
@@ -277,6 +286,7 @@ func (a *App) maybeFetchMetadata(c *ui.Context) {
 				m = appservice.Metadata{URL: u, Fallback: true}
 			}
 			s.meta = &m
+			a.bump()
 		})
 	}()
 }
@@ -342,6 +352,7 @@ func (a *App) createAndBuild() {
 		return
 	}
 	s.busy = true
+	a.bump()
 	input := s.normalized
 	if s.local != "" {
 		input = s.local
@@ -426,6 +437,7 @@ func (a *App) createAndBuild() {
 		a.win.Update(func() {
 			a.watch[pr.ID] = j.ID
 			a.upsertJob(j)
+			a.bump()
 		})
 		return nil
 	}, func(err error) {
@@ -458,7 +470,7 @@ func (a *App) chooseLocalSource() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.win.Update(func() { a.create.setInput(paths[0]) })
+		a.win.Update(func() { a.create.setInput(paths[0]); a.bump() })
 	}()
 }
 
@@ -504,6 +516,7 @@ func (a *App) chooseIconDoc(set func(png []byte, doc string)) {
 					return
 				}
 				set(b, paths[0])
+				a.bump()
 			})
 			return
 		}
@@ -511,7 +524,7 @@ func (a *App) chooseIconDoc(set func(png []byte, doc string)) {
 		if err != nil {
 			return
 		}
-		a.win.Update(func() { set(b, "") })
+		a.win.Update(func() { set(b, ""); a.bump() })
 	}()
 }
 
@@ -562,7 +575,7 @@ func (a *App) chooseLocalFolder() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.win.Update(func() { a.create.setInput(paths[0]) })
+		a.win.Update(func() { a.create.setInput(paths[0]); a.bump() })
 	}()
 }
 
@@ -589,6 +602,7 @@ func (a *App) openSource() {
 				a.nav(secCreate)
 			}
 			a.create.setInput(pick)
+			a.bump()
 		})
 	}()
 }

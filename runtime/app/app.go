@@ -63,6 +63,7 @@ type App struct {
 	group           *group       // app.group: the member websites (group.go), or nil
 	tabs            *tabSet      // window.tabs: the main window's tabs (tabs.go), or nil
 	dlNotice        *dlNotice    // last download's in-app result, or nil
+	dlUI            dlNoticeUI   // reactive state for dlNotice (downloads_ui.go)
 	setWin          *mygo.Window // Settings, once opened
 	openingSettings bool
 	iconPNG         []byte    // Contents/Resources/icon.png, for the dock / taskbar

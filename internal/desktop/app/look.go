@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -19,16 +20,16 @@ import (
 
 // lookAndBehaviour draws the pickers for cfg; changed is called after
 // each edit. account, when non-nil, shows the Account label field.
-func (a *App) lookAndBehaviour(c *ui.Context, cfg *config.Config, changed func(), account *string) {
-	a.lookAndBehaviourOpts(c, cfg, changed, account, false)
+func (a *App) lookAndBehaviour(cfg *config.Config, changed func(), account *string) {
+	a.lookAndBehaviourOpts(cfg, changed, account, false)
 }
 
 // lookAndBehaviourOpts is lookAndBehaviour; compact sizes the thumbnails
 // for an inspector (three to a row).
-func (a *App) lookAndBehaviourOpts(c *ui.Context, cfg *config.Config, changed func(), account *string, compact bool) {
-	p := design.Of(c)
+func (a *App) lookAndBehaviourOpts(cfg *config.Config, changed func(), account *string, compact bool) {
+	p := design.Of()
 	w := &cfg.Window
-	a.compactPickers(c, p, cfg, changed) // one family of single-row pickers everywhere
+	a.compactPickers(p, cfg, changed) // one family of single-row pickers everywhere
 	signedInDesc := T("look.signedIn.on")
 	if cfg.WebView.Incognito {
 		signedInDesc = T("look.signedIn.off")
@@ -40,31 +41,28 @@ func (a *App) lookAndBehaviourOpts(c *ui.Context, cfg *config.Config, changed fu
 	if !anyRow {
 		return
 	}
-	ui.Column(c).Gap(18).Children(func() {
+	ui.Column().Style(s.Gap(18)).Children(func() {
 		// Behaviour.
-		kit.GroupBox(c).Children(func() {
+		kit.GroupBox().Children(func() {
 			signedIn := !cfg.WebView.Incognito
 			desc := T("look.signedIn.on")
 			if !signedIn {
 				desc = T("look.signedIn.off")
 			}
-			a.lookRow(c.Key("si"), icons.Person, ui.Color{}, T("look.signedIn"), desc, func() {
-				old := signedIn
-				kit.Switch(c.Key("sw-si"), &signedIn, T("look.signedIn"))
-				if signedIn != old {
+			a.lookRow(icons.Person, s.Color{}, T("look.signedIn"), desc, func() {
+				kit.Switch(&signedIn, T("look.signedIn")).Key("sw-si").OnChange(func() {
 					cfg.WebView.Incognito = !signedIn
 					changed()
-				}
+					a.bump()
+				})
 			})
 			ext := cfg.WebView.Navigation.ExternalByDefault == nil || *cfg.WebView.Navigation.ExternalByDefault
-			a.lookRow(c.Key("ln"), icons.Link, ui.Color{}, T("look.links"), T("look.links.desc"), func() {
+			a.lookRow(icons.Link, s.Color{}, T("look.links"), T("look.links.desc"), func() {
 				v := "browser"
 				if !ext {
 					v = "app"
 				}
-				old := v
-				kit.PopUp(c.Key("pp-ln"), &v, []kit.Option{{Value: "browser", Label: T("look.links.browser")}, {Value: "app", Label: T("look.links.app")}}, T("look.links")).Width(116)
-				if v != old {
+				kit.PopUp(&v, []kit.Option{{Value: "browser", Label: T("look.links.browser")}, {Value: "app", Label: T("look.links.app")}}, T("look.links")).Key("pp-ln").Style(s.Width(116)).OnChange(func() {
 					if v == "browser" {
 						cfg.WebView.Navigation.ExternalByDefault = nil
 					} else {
@@ -72,57 +70,60 @@ func (a *App) lookAndBehaviourOpts(c *ui.Context, cfg *config.Config, changed fu
 						cfg.WebView.Navigation.ExternalByDefault = &f
 					}
 					changed()
-				}
+					a.bump()
+				})
 			})
 			tray := cfg.Native.Tray
 			notif := cfg.Native.NotificationsMode()
-			a.lookRow(c.Key("nt"), icons.Bell, ui.Color{}, T("look.notifications"), T("look.notifications.desc"), func() {
+			a.lookRow(icons.Bell, s.Color{}, T("look.notifications"), T("look.notifications.desc"), func() {
 				v := notif
-				kit.PopUp(c.Key("pp-nt"), &v, []kit.Option{{Value: "allow", Label: T("look.notifications.allow")},
-					{Value: "ask", Label: T("look.notifications.ask")}, {Value: "deny", Label: T("look.notifications.off")}}, T("look.notifications")).Width(96)
-				if v != notif {
+				kit.PopUp(&v, []kit.Option{{Value: "allow", Label: T("look.notifications.allow")},
+					{Value: "ask", Label: T("look.notifications.ask")}, {Value: "deny", Label: T("look.notifications.off")}}, T("look.notifications")).Key("pp-nt").Style(s.Width(96)).OnChange(func() {
 					cfg.Native.Notifications = v
 					changed()
-				}
+					a.bump()
+				})
 			})
 			if !cfg.IsGroup() && w.EffectiveMode() != config.ModeMenuBar {
-				a.lookRow(c.Key("tabs"), icons.Grid, ui.Color{}, T("look.tabs"), T("look.tabs.desc"), func() {
+				a.lookRow(icons.Grid, s.Color{}, T("look.tabs"), T("look.tabs.desc"), func() {
 					on := w.Tabs
-					kit.Switch(c.Key("sw-tabs"), &on, T("look.tabs"))
-					if on != w.Tabs {
+					kit.Switch(&on, T("look.tabs")).Key("sw-tabs").OnChange(func() {
 						w.Tabs = on
 						changed()
-					}
+						a.bump()
+					})
 				})
 			}
 			if !cfg.IsGroup() && w.EffectiveMode() != config.ModeMenuBar {
-				a.glanceRows(c, cfg, changed)
+				a.glanceRows(cfg, changed)
 			}
-			a.blockingRow(c, cfg, changed)
+			a.blockingRow(cfg, changed)
 			badge := cfg.Native.BadgeMode() != "off"
-			a.lookRow(c.Key("bd"), icons.Message, ui.Color{}, T("look.badge"), T("look.badge.desc"), func() {
+			a.lookRow(icons.Message, s.Color{}, T("look.badge"), T("look.badge.desc"), func() {
 				on := badge
-				kit.Switch(c.Key("sw-bd"), &on, T("look.badge"))
-				if on != badge {
+				kit.Switch(&on, T("look.badge")).Key("sw-bd").OnChange(func() {
 					cfg.Native.Badge = map[bool]string{true: "auto", false: "off"}[on]
 					changed()
-				}
+					a.bump()
+				})
 			})
 			if w.EffectiveMode() != config.ModeMenuBar {
-				a.lookRow(c.Key("tr"), icons.Layers, ui.Color{}, T("look.tray"), T("look.tray.desc"), func() {
-					kit.Switch(c.Key("sw-tr"), &tray, T("look.tray"))
-					if tray != cfg.Native.Tray {
+				a.lookRow(icons.Layers, s.Color{}, T("look.tray"), T("look.tray.desc"), func() {
+					kit.Switch(&tray, T("look.tray")).Key("sw-tr").OnChange(func() {
 						cfg.Native.Tray, w.HideOnClose = tray, tray
 						if !tray {
 							cfg.Native.StartToTray = false
 						}
 						changed()
-					}
+						a.bump()
+					})
 				})
 			}
 			if account != nil {
-				a.lookRow(c.Key("ac"), icons.Person, ui.Color{}, T("look.account"), T("look.account.desc"), func() {
-					kit.TextField(c.Key("tf-ac"), account, T("look.account"), kit.FieldOpts{Placeholder: T("look.account.placeholder")}).Width(150)
+				a.lookRow(icons.Person, s.Color{}, T("look.account"), T("look.account.desc"), func() {
+					kit.TextField(account, T("look.account"), kit.FieldOpts{Placeholder: T("look.account.placeholder")}).Key("tf-ac").Style(s.Width(150)).OnChange(func() {
+						changed()
+					})
 				})
 			}
 		})
@@ -130,58 +131,54 @@ func (a *App) lookAndBehaviourOpts(c *ui.Context, cfg *config.Config, changed fu
 }
 
 // desktop paints the quiet workbench a thumbnail's window sits on.
-func desktop(c *ui.Context, dark bool) ui.Element {
-	pal := &design.Light
+func desktop(dark bool) ui.Element {
 	from, to := design.Paper[3], design.Paper[5]
 	if dark {
-		pal = &design.Dark
 		from, to = design.Ink[5], design.Ink[3]
 	}
-	_ = pal
-	return ui.Box(c).Absolute().Fill().Background(from.Mix(to, 0.5))
+	return ui.Box().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(from.Mix(to, 0.5)))
 }
 
-func dots(c *ui.Context) {
-	ui.Row(c).Gap(3).Children(func() {
-		for _, col := range []ui.Color{ui.RGB(255, 95, 87), ui.RGB(254, 188, 46), ui.RGB(40, 200, 64)} {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(col)
+func dots() {
+	ui.Row().Style(s.Gap(3)).Children(func() {
+		for _, col := range []s.Color{s.RGB(255, 95, 87), s.RGB(254, 188, 46), s.RGB(40, 200, 64)} {
+			ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(col))
 		}
 	})
 }
 
 // pageLines draws a few lines of a web page.
-func pageLines(c *ui.Context, ink ui.Color, n int) {
-	ui.Column(c).Gap(4).Padding(6, 8).Children(func() {
+func pageLines(ink s.Color, n int) {
+	ui.Column().Style(s.Gap(4), s.Padding(6, 8)).Children(func() {
 		for i := 0; i < n; i++ {
 			w := []float32{80, 60, 70, 45}[i%4]
-			ui.Box(c.Key(i)).Height(4).WidthPercent(w).Radius(2).Background(ink)
+			ui.Box().Key(i).Style(s.Height(4), s.Width(s.Percent(w)), s.Radius(2), s.Background(ink))
 		}
 	})
 }
 
 // windowThumb is a little window with a standard, seamless or glass title bar.
-func windowThumb(c *ui.Context, p *design.Palette, kind string, w, h float32) {
-	desktop(c, p.Dark)
-	head := p.Accent.Mix(ui.RGB(255, 255, 255), 0.15)
-	ui.Column(c).Absolute().Left(10).Top(10).Right(10).Bottom(-6).Radius(7).Clip().Background(ui.RGB(255, 255, 255)).
-		Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.18)).Children(func() {
-		bar := ui.Row(c).Height(13).PaddingX(5).AlignItems(ui.Center)
+func windowThumb(p *design.Palette, kind string, w, h float32) {
+	desktop(p.Dark)
+	head := p.Accent.Mix(s.RGB(255, 255, 255), 0.15)
+	ui.Column().Style(s.Position(s.Absolute), s.Left(10), s.Top(10), s.Right(10), s.Bottom(-6), s.Radius(7), s.Overflow(s.Clip), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.18)})).Children(func() {
+		barAttrs := []s.Attr{s.Height(13), s.Padding(0, 5, 0, 5), s.Align(s.Center)}
 		switch kind {
 		case tbSeamless:
-			bar.Background(head)
+			barAttrs = append(barAttrs, s.Background(head))
 		case tbGlass:
 			// Frosted glass over the page's colour, lit along its rim.
-			bar.Background(head.Mix(ui.RGB(255, 255, 255), 0.5)).BorderWidth(0, 0, 0.5, 0).BorderColor(ui.RGBA(255, 255, 255, 0.9))
+			barAttrs = append(barAttrs, s.Background(head.Mix(s.RGB(255, 255, 255), 0.5)), s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(s.RGBA(255, 255, 255, 0.9)))
 		default:
-			bar.Background(ui.RGB(236, 236, 238)).BorderWidth(0, 0, 0.5, 0).BorderColor(ui.RGBA(0, 0, 0, 0.12))
+			barAttrs = append(barAttrs, s.Background(s.RGB(236, 236, 238)), s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(s.RGBA(0, 0, 0, 0.12)))
 		}
-		bar.Children(func() { dots(c) })
+		ui.Row().Style(barAttrs...).Children(func() { dots() })
 		if kind != tbStandard {
-			ui.Column(c).Background(head).Padding(0, 8, 6, 8).Children(func() {
-				ui.Box(c).Height(5).WidthPercent(55).Radius(2.5).Background(ui.RGBA(255, 255, 255, 0.85))
+			ui.Column().Style(s.Background(head), s.Padding(0, 8, 6, 8)).Children(func() {
+				ui.Box().Style(s.Height(5), s.Width(s.Percent(55)), s.Radius(2.5), s.Background(s.RGBA(255, 255, 255, 0.85)))
 			})
 		}
-		pageLines(c, ui.RGBA(0, 0, 0, 0.1), 3)
+		pageLines(s.RGBA(0, 0, 0, 0.1), 3)
 	})
 }
 
@@ -206,8 +203,8 @@ func titleBarKind(style string) string {
 // appearanceThumb previews light, dark or both (System: a diagonal split).
 // Each side is a real little window in that appearance: its desktop, a
 // chrome bar with the traffic lights, page lines and an accent button.
-func appearanceThumb(c *ui.Context, mode string, w, h float32) {
-	ui.Box(c).Absolute().Fill().Draw(func(pt *ui.Painter, r ui.Rect) {
+func appearanceThumb(mode string, w, h float32) {
+	ui.Box().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill)).Draw(func(pt *ui.Painter, r ui.Rect) {
 		switch mode {
 		case "system":
 			paintAppearance(pt, r, false)
@@ -223,20 +220,20 @@ func appearanceThumb(c *ui.Context, mode string, w, h float32) {
 // paintAppearance paints one appearance's desktop and window into r.
 func paintAppearance(pt *ui.Painter, r ui.Rect, dark bool) {
 	pal := &design.Light
-	desk, chrome, page, ink, rule := design.Paper[4], design.Paper[2], design.Paper[0], ui.RGBA(27, 27, 25, 0.13), ui.RGBA(27, 27, 25, 0.1)
+	desk, chrome, page, ink, rule := design.Paper[4], design.Paper[2], design.Paper[0], s.RGBA(27, 27, 25, 0.13), s.RGBA(27, 27, 25, 0.1)
 	if dark {
 		pal = &design.Dark
-		desk, chrome, page, ink, rule = design.Ink[0], design.Ink[4], design.Ink[2], ui.RGBA(255, 255, 255, 0.2), ui.RGBA(0, 0, 0, 0.5)
+		desk, chrome, page, ink, rule = design.Ink[0], design.Ink[4], design.Ink[2], s.RGBA(255, 255, 255, 0.2), s.RGBA(0, 0, 0, 0.5)
 	}
 	pt.Fill(r, desk, 0)
 	win := ui.Rect{X: r.X + 10, Y: r.Y + 12, W: r.W - 6, H: r.H - 6}
-	pt.Shadow(win, 6, 0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.22))
+	pt.Shadow(win, 6, 0, 2, 6, 0, s.RGBA(0, 0, 0, 0.22))
 	pt.Clip(win, 6, func() {
 		pt.Fill(win, page, 0)
 		bar := ui.Rect{X: win.X, Y: win.Y, W: win.W, H: 12}
 		pt.Fill(bar, chrome, 0)
 		pt.Fill(ui.Rect{X: win.X, Y: win.Y + 12, W: win.W, H: 0.5}, rule, 0)
-		for i, col := range []ui.Color{ui.RGB(255, 95, 87), ui.RGB(254, 188, 46), ui.RGB(40, 200, 64)} {
+		for i, col := range []s.Color{s.RGB(255, 95, 87), s.RGB(254, 188, 46), s.RGB(40, 200, 64)} {
 			pt.Fill(ui.Rect{X: win.X + 5 + float32(i)*7, Y: win.Y + 3.5, W: 5, H: 5}, col, 2.5)
 		}
 		y := win.Y + 19
@@ -249,64 +246,62 @@ func paintAppearance(pt *ui.Painter, r ui.Rect, dark bool) {
 }
 
 // sizeThumb shows a window of fraction fw×fh of a screen.
-func sizeThumb(c *ui.Context, p *design.Palette, fw, fh, w, h float32) {
-	desktop(c, p.Dark)
+func sizeThumb(p *design.Palette, fw, fh, w, h float32) {
+	desktop(p.Dark)
 	ww, wh := (w-8)*fw, (h-8)*fh
-	ui.Column(c).Absolute().Left((w-ww)/2).Top((h-wh)/2).Size(ww, wh).Radius(5).Clip().Background(ui.RGB(255, 255, 255)).
-		Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.2)).Children(func() {
-		ui.Row(c).Height(10).PaddingX(4).AlignItems(ui.Center).Background(ui.RGB(236, 236, 238)).Children(func() { dots(c) })
-	})
+	ui.Column().Style(s.Position(s.Absolute), s.Left((w-ww)/2), s.Top((h-wh)/2), s.Width(ww), s.Height(wh), s.Radius(5), s.Overflow(s.Clip), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.2)})).
+		Children(func() {
+			ui.Row().Style(s.Height(10), s.Padding(0, 4, 0, 4), s.Align(s.Center), s.Background(s.RGB(236, 236, 238))).Children(func() { dots() })
+		})
 }
 
 // modeThumb previews how the app shows: a window, a small window floating
 // in a corner, or a panel hanging from the menu bar.
-func modeThumb(c *ui.Context, p *design.Palette, mode string, w, h float32) {
+func modeThumb(p *design.Palette, mode string, w, h float32) {
 	switch mode {
 	case config.ModeCompact:
-		desktop(c, p.Dark)
+		desktop(p.Dark)
 		ww, wh := w*0.34, h*0.62
-		ui.Column(c).Absolute().Left(w-ww-5).Top(h-wh-5).Size(ww, wh).Radius(4).Clip().Background(ui.RGB(255, 255, 255)).
-			Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.25)).Children(func() {
-			ui.Box(c).Height(6).Background(ui.RGB(236, 236, 238))
-			pageLines(c, ui.RGBA(0, 0, 0, 0.1), 2)
-		})
+		ui.Column().Style(s.Position(s.Absolute), s.Left(w-ww-5), s.Top(h-wh-5), s.Width(ww), s.Height(wh), s.Radius(4), s.Overflow(s.Clip), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).
+			Children(func() {
+				ui.Box().Style(s.Height(6), s.Background(s.RGB(236, 236, 238)))
+				pageLines(s.RGBA(0, 0, 0, 0.1), 2)
+			})
 	case config.ModeSidebar:
-		desktop(c, p.Dark)
-		ui.Column(c).Absolute().Right(0).Top(0).Bottom(0).Width(w*0.3).Clip().Background(ui.RGB(255, 255, 255)).
-			Shadow(-2, 0, 6, 0, ui.RGBA(0, 0, 0, 0.25)).Children(func() {
-			ui.Box(c).Height(6).Background(ui.RGB(236, 236, 238))
-			pageLines(c, ui.RGBA(0, 0, 0, 0.1), 4)
+		desktop(p.Dark)
+		ui.Column().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(w*0.3), s.Overflow(s.Clip), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: -2, Y: 0, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).Children(func() {
+			ui.Box().Style(s.Height(6), s.Background(s.RGB(236, 236, 238)))
+			pageLines(s.RGBA(0, 0, 0, 0.1), 4)
 		})
 	case config.ModeMenuBar:
-		desktop(c, p.Dark)
-		ui.Row(c).Absolute().Left(0).Top(0).Right(0).Height(7).PaddingX(4).Gap(3).AlignItems(ui.Center).Justify(ui.End).
-			Background(ui.RGBA(255, 255, 255, 0.7)).Children(func() {
-			ui.Box(c).Size(4, 4).Radius(1).Background(p.Accent)
-			ui.Box(c).Size(4, 4).Radius(1).Background(ui.RGBA(0, 0, 0, 0.35))
-			ui.Box(c).Size(4, 4).Radius(1).Background(ui.RGBA(0, 0, 0, 0.35))
+		desktop(p.Dark)
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Height(7), s.Padding(0, 4, 0, 4), s.Gap(3), s.Align(s.Center), s.Justify(s.End), s.Background(s.RGBA(255, 255, 255, 0.7))).Children(func() {
+			ui.Box().Style(s.Width(4), s.Height(4), s.Radius(1), s.Background(p.Accent))
+			ui.Box().Style(s.Width(4), s.Height(4), s.Radius(1), s.Background(s.RGBA(0, 0, 0, 0.35)))
+			ui.Box().Style(s.Width(4), s.Height(4), s.Radius(1), s.Background(s.RGBA(0, 0, 0, 0.35)))
 		})
 		pw, ph := w*0.4, h*0.66
-		ui.Column(c).Absolute().Left(w-pw-4).Top(10).Size(pw, ph).Radius(4).Clip().Background(ui.RGB(255, 255, 255)).
-			Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.25)).Children(func() {
-			pageLines(c, ui.RGBA(0, 0, 0, 0.1), 3)
-		})
+		ui.Column().Style(s.Position(s.Absolute), s.Left(w-pw-4), s.Top(10), s.Width(pw), s.Height(ph), s.Radius(4), s.Overflow(s.Clip), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).
+			Children(func() {
+				pageLines(s.RGBA(0, 0, 0, 0.1), 3)
+			})
 	default:
-		sizeThumb(c, p, 0.8, 0.8, w, h)
+		sizeThumb(p, 0.8, 0.8, w, h)
 	}
 }
 
 // compactPickers are the inspector's pickers: three single rows of small
 // tiles of one size (up to 80×56), a caption under each; the selected window
 // size's dimensions in one line under its row.
-func (a *App) compactPickers(c *ui.Context, p *design.Palette, cfg *config.Config, changed func()) {
+func (a *App) compactPickers(p *design.Palette, cfg *config.Config, changed func()) {
 	w := &cfg.Window
 	// One grid for all three rows: four slots across the inspector's
 	// inner width, 10 pt apart; tiles keep a 0.7 aspect and never clip.
 	const gap, aspect = 10, 0.7
 	inner := a.inspectorWidth() - 40 - 2 // its padding, and a hair for rounding
 	slot := (inner - 3*gap) / 4
-	ui.Column(c).Gap(16).Children(func() {
-		a.pickerRowIf(c, T("look.mode"), func() {
+	ui.Column().Style(s.Gap(16)).Children(func() {
+		a.pickerRowIf(T("look.mode"), func() {
 			cur := w.EffectiveMode()
 			tw, th := slot-6, (slot-6)*aspect
 			for _, m := range []struct{ id, label string }{
@@ -314,20 +309,21 @@ func (a *App) compactPickers(c *ui.Context, p *design.Palette, cfg *config.Confi
 				{config.ModeSidebar, T("look.mode.sidebar")}, {config.ModeMenuBar, T("look.mode.menubar")},
 			} {
 				m := m
-				if kit.ChoiceTileSmall(c.Key("md-"+m.id), m.label, "", cur == m.id, slot, aspect, func() { modeThumb(c, p, m.id, tw, th) }) {
+				kit.ChoiceTileSmall(m.label, "", cur == m.id, slot, aspect, func() { modeThumb(p, m.id, tw, th) }).Key("md-" + m.id).OnClick(func() {
 					w.Mode = m.id
 					if m.id == config.ModeWindow {
 						w.Mode = "" // the default is never written
 					}
 					changed()
-				}
+					a.bump()
+				})
 			}
 		})
 		if w.EffectiveMode() != config.ModeWindow && a.settingHit(T("look.mode")) {
-			ui.Text(c, map[string]string{config.ModeCompact: T("look.mode.compact.desc"), config.ModeSidebar: T("look.mode.sidebar.desc"), config.ModeMenuBar: T("look.mode.menubar.desc")}[w.EffectiveMode()]).FontSize(design.FontCaption).TextColor(p.TextSecondary).Padding(0, 2)
+			ui.Text(map[string]string{config.ModeCompact: T("look.mode.compact.desc"), config.ModeSidebar: T("look.mode.sidebar.desc"), config.ModeMenuBar: T("look.mode.menubar.desc")}[w.EffectiveMode()]).Style(s.FontSize(design.FontCaption), s.TextColor(p.TextSecondary), s.Padding(0, 2))
 		}
 		if titleBarApplies(cfg) {
-			a.pickerRowIf(c, T("look.titleBar"), func() {
+			a.pickerRowIf(T("look.titleBar"), func() {
 				cur := titleBarKind(w.TitleBarStyle)
 				tw, th := slot-6, (slot-6)*aspect
 				for _, k := range []struct{ kind, style, label string }{
@@ -336,47 +332,52 @@ func (a *App) compactPickers(c *ui.Context, p *design.Palette, cfg *config.Confi
 					{tbGlass, "glass", T("look.titleBar.glass")},
 				} {
 					k := k
-					if kit.ChoiceTileSmall(c.Key("tb-"+k.kind), k.label, "", cur == k.kind, slot, aspect, func() { windowThumb(c, p, k.kind, tw, th) }) {
+					kit.ChoiceTileSmall(k.label, "", cur == k.kind, slot, aspect, func() { windowThumb(p, k.kind, tw, th) }).Key("tb-" + k.kind).OnClick(func() {
 						w.TitleBarStyle = k.style
 						changed()
-					}
+						a.bump()
+					})
 				}
 			})
 		}
-		a.pickerRowIf(c, T("set.appearance"), func() {
+		a.pickerRowIf(T("set.appearance"), func() {
 			cur := w.DarkMode
 			if cur == "" {
 				cur = "system"
 			}
 			tw, th := slot-6, (slot-6)*aspect
 			for i, mode := range []string{"system", "light", "dark"} {
+				mode := mode
 				label := []string{T("appearance.system"), T("appearance.light"), T("appearance.dark")}[i]
-				if kit.ChoiceTileSmall(c.Key("ap-"+mode), label, "", cur == mode, slot, aspect, func() { appearanceThumb(c, mode, tw, th) }) {
+				kit.ChoiceTileSmall(label, "", cur == mode, slot, aspect, func() { appearanceThumb(mode, tw, th) }).Key("ap-" + mode).OnClick(func() {
 					w.DarkMode = mode
 					changed()
-				}
+					a.bump()
+				})
 			}
 		})
 		if m := w.EffectiveMode(); m == config.ModeMenuBar || m == config.ModeSidebar {
 			return // the panel / sidebar has its own size; the window size does not apply
 		}
-		a.pickerRowIf(c, T("look.size"), func() {
+		a.pickerRowIf(T("look.size"), func() {
 			tw, th := slot-6, (slot-6)*aspect
 			for _, sp := range sizePresets {
 				sp := sp
 				on := !w.Maximized && w.Width == sp.w && w.Height == sp.h
 				label := map[string]string{"compact": T("set.size.compact"), "standard": T("set.size.standard"), "large": T("set.size.large")}[sp.id]
-				if kit.ChoiceTileSmall(c.Key("sz-"+sp.id), label, fmt.Sprintf("%d × %d", sp.w, sp.h), on, slot, aspect, func() {
-					sizeThumb(c, p, float32(sp.w)/1600, float32(sp.h)/1000, tw, th)
-				}) {
+				kit.ChoiceTileSmall(label, fmt.Sprintf("%d × %d", sp.w, sp.h), on, slot, aspect, func() {
+					sizeThumb(p, float32(sp.w)/1600, float32(sp.h)/1000, tw, th)
+				}).Key("sz-" + sp.id).OnClick(func() {
 					w.Width, w.Height, w.Maximized = sp.w, sp.h, false
 					changed()
-				}
+					a.bump()
+				})
 			}
-			if kit.ChoiceTileSmall(c.Key("sz-fill"), T("look.size.fillShort"), T("look.size.fullScreen"), w.Maximized, slot, aspect, func() { sizeThumb(c, p, 1, 1, tw, th) }) {
+			kit.ChoiceTileSmall(T("look.size.fillShort"), T("look.size.fullScreen"), w.Maximized, slot, aspect, func() { sizeThumb(p, 1, 1, tw, th) }).Key("sz-fill").OnClick(func() {
 				w.Maximized = true
 				changed()
-			}
+				a.bump()
+			})
 		})
 	})
 }
@@ -409,79 +410,76 @@ func (a *App) settingHit(texts ...string) bool {
 }
 
 // lookRow is a Look & Behaviour row, shown while it matches the search.
-func (a *App) lookRow(c *ui.Context, ic *ui.SVG, tint ui.Color, label, desc string, control func()) {
+func (a *App) lookRow(ic *ui.SVG, tint s.Color, label, desc string, control func()) {
 	if a.settingHit(label, desc) {
-		kit.SettingIconRow(c, ic, tint, label, desc, control)
+		kit.SettingIconRow(ic, tint, label, desc, control)
 	}
 }
 
 // glanceRows are window.glance: the switch, the key held while clicking,
 // and whether links leaving the app open in a glance.
-func (a *App) glanceRows(c *ui.Context, cfg *config.Config, changed func()) {
+func (a *App) glanceRows(cfg *config.Config, changed func()) {
 	g := &cfg.Window.Glance
-	a.lookRow(c.Key("gl"), icons.Eye, ui.Color{}, T("look.glance"), T("look.glance.desc"), func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	a.lookRow(icons.Eye, s.Color{}, T("look.glance"), T("look.glance.desc"), func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			if g.Enabled {
 				v := g.EffectiveTrigger()
-				old := v
-				kit.PopUp(c.Key("pp-gl"), &v, glanceKeys(), T("look.glance.key")).Width(104)
-				if v != old {
+				kit.PopUp(&v, glanceKeys(), T("look.glance.key")).Key("pp-gl").Style(s.Width(104)).OnChange(func() {
 					g.Trigger = v
 					if v == config.GlanceAlt {
 						g.Trigger = ""
 					}
 					changed()
-				}
+					a.bump()
+				})
 			}
 			on := g.Enabled
-			kit.Switch(c.Key("sw-gl"), &on, T("look.glance"))
-			if on != g.Enabled {
+			kit.Switch(&on, T("look.glance")).Key("sw-gl").OnChange(func() {
 				g.Enabled = on
 				changed()
-			}
+				a.bump()
+			})
 		})
 	})
 	if !g.Enabled {
 		return
 	}
-	a.lookRow(c.Key("gl-ext"), icons.Globe, ui.Color{}, T("look.glance.external"), T("look.glance.external.desc"), func() {
+	a.lookRow(icons.Globe, s.Color{}, T("look.glance.external"), T("look.glance.external.desc"), func() {
 		on := g.ExternalLinks
-		kit.Switch(c.Key("sw-gl-ext"), &on, T("look.glance.external"))
-		if on != g.ExternalLinks {
+		kit.Switch(&on, T("look.glance.external")).Key("sw-gl-ext").OnChange(func() {
 			g.ExternalLinks = on
 			changed()
-		}
+			a.bump()
+		})
 	})
-	a.lookRow(c.Key("gl-w"), icons.Grid, ui.Color{}, T("look.glance.width"), T("look.glance.width.desc"), func() {
+	a.lookRow(icons.Grid, s.Color{}, T("look.glance.width"), T("look.glance.width.desc"), func() {
 		v := strconv.Itoa(g.EffectiveWidth())
-		old := v
-		kit.PopUp(c.Key("pp-gl-w"), &v, []kit.Option{
+		kit.PopUp(&v, []kit.Option{
 			{Value: "60", Label: T("look.glance.width.narrow")}, {Value: "70", Label: T("look.glance.width.medium")},
 			{Value: "80", Label: T("look.glance.width.standard")}, {Value: "90", Label: T("look.glance.width.wide")},
-		}, T("look.glance.width")).Width(132)
-		if v != old {
+		}, T("look.glance.width")).Key("pp-gl-w").Style(s.Width(132)).OnChange(func() {
 			n, _ := strconv.Atoi(v)
 			if n == 80 {
 				n = 0
 			}
 			g.Width = n
 			changed()
-		}
+			a.bump()
+		})
 	})
-	a.lookRow(c.Key("gl-a"), icons.Sparkles, ui.Color{}, T("look.glance.animation"), T("look.glance.animation.desc"), func() {
+	a.lookRow(icons.Sparkles, s.Color{}, T("look.glance.animation"), T("look.glance.animation.desc"), func() {
 		v := g.EffectiveAnimation()
-		old := v
-		kit.PopUp(c.Key("pp-gl-a"), &v, []kit.Option{
+		kit.PopUp(&v, []kit.Option{
 			{Value: config.GlanceSmooth, Label: T("look.glance.animation.smooth")}, {Value: config.GlanceQuick, Label: T("look.glance.animation.quick")},
 			{Value: config.GlanceRelaxed, Label: T("look.glance.animation.relaxed")}, {Value: config.GlanceOff, Label: T("look.glance.animation.off")},
-		}, T("look.glance.animation")).Width(112)
-		if v != old {
+		}, T("look.glance.animation")).Key("pp-gl-a").Style(s.Width(112)).OnChange(func() {
 			g.Animation = v
 			if v == config.GlanceSmooth {
 				g.Animation = ""
 			}
 			changed()
-		}
+			a.bump()
+		})
 	})
 }
 
@@ -497,19 +495,19 @@ func glanceKeys() []kit.Option {
 }
 
 // pickerRowIf is a pickerRow shown while its title matches the search.
-func (a *App) pickerRowIf(c *ui.Context, title string, body func()) {
+func (a *App) pickerRowIf(title string, body func()) {
 	if a.settingHit(title) {
-		pickerRow(c, title, body)
+		pickerRow(title, body)
 	}
 }
 
 // pickerRow is a captioned single row of small tiles.
-func pickerRow(c *ui.Context, title string, body func()) {
+func pickerRow(title string, body func()) {
 	// An eyebrow, as over every settings group: one step below the
 	// section heading (General), never level with it.
-	ui.Column(c).Gap(8).Children(func() {
-		kit.Eyebrow(c, title).Padding(0, 2)
-		ui.Row(c).Gap(10).Role(ui.RoleRadioGroup).Label(title).Children(body)
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		kit.Eyebrow(title).Style(s.Padding(0, 2))
+		ui.Row().Style(s.Gap(10)).Role(ui.RoleRadioGroup).Label(title).Children(body)
 	})
 }
 

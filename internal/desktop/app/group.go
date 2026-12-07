@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/appservice"
@@ -129,9 +130,7 @@ func (a *App) newGroupWith(addr string) {
 	if strings.TrimSpace(addr) != "" {
 		a.pasteGroupURL(addr)
 	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 // pasteGroupURL adds a pasted address to the sheet's group and fetches its
@@ -162,6 +161,7 @@ func (a *App) pasteGroupURL(raw string) {
 				}
 				a.siteIcons[u] = md.IconPNG
 			}
+			a.bump()
 		})
 	}()
 }
@@ -222,40 +222,50 @@ func (a *App) pickName(i int) string {
 	return name
 }
 
-func (a *App) groupSheet(c *ui.Context) {
+func (a *App) groupSheet() {
 	d := &a.dlg.group
 	if !d.open {
 		return
 	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("dlg-group"), &d.open, 540, func() {
-		kit.SheetHeader(c, T("group.title"), nil)
-		ui.Column(c).Gap(14).Children(func() {
-			ui.Text(c, T("group.body")).FontSize(design.FontBody).TextColor(p.TextSecondary).LineHeight(1.45)
-			kit.TextField(c.Key("g-name"), &d.name, T("group.name"), kit.FieldOpts{Placeholder: T("group.defaultName")})
-			a.groupPicked(c, p)
-			a.groupSources(c, p)
+	p := design.Of()
+	openSig := ui.NewSignal(true)
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		if !v && d.open {
+			d.open = false
+			a.bump()
+		}
+	})
+	nameEmpty := ui.NewSignal(strings.TrimSpace(d.name) == "")
+	kit.Sheet(openSig, 540, func() {
+		kit.SheetHeader(T("group.title"), nil)
+		ui.Column().Style(style.Gap(14)).Children(func() {
+			ui.Text(T("group.body")).Style(style.FontSize(design.FontBody), style.TextColor(p.TextSecondary), style.LineHeight(1.45))
+			kit.TextField(&d.name, T("group.name"), kit.FieldOpts{Placeholder: T("group.defaultName")}).Key("g-name").OnChange(func() {
+				nameEmpty.Set(strings.TrimSpace(d.name) == "")
+			})
+			a.groupPicked(p)
+			a.groupSources(p)
 			if d.err != "" {
-				ui.Text(c, d.err).FontSize(design.FontCaption).TextColor(p.Danger)
+				ui.Text(d.err).Style(style.FontSize(design.FontCaption), style.TextColor(p.Danger))
 			}
-			ok, cancel := kit.SheetFooter(c, T("common.cancel"), T("group.create"), kit.Primary, d.busy,
-				len(d.picked) < config.MinGroupMembers || strings.TrimSpace(d.name) == "")
-			if cancel {
-				d.open = false
-			}
-			if ok {
-				a.createGroup()
-			}
+			ui.Dynamic(func() {
+				kit.SheetFooter(
+					T("common.cancel"), T("group.create"), kit.Primary, d.busy,
+					len(d.picked) < config.MinGroupMembers || nameEmpty.Get(),
+					func() { d.open = false; openSig.Set(false); a.bump() },
+					func() { a.createGroup() },
+				)
+			})
 		})
 	})
 }
 
 // sectionTitle is a small heading in the sheet, with a note on the right.
-func sectionTitle(c *ui.Context, p *design.Palette, title, note string) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-		ui.Text(c, title).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(p.Text).Role(ui.RoleHeading).Grow(1)
+func sectionTitle(p *design.Palette, title, note string) {
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(0, 2)).Children(func() {
+		ui.Text(title).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.Text), style.Grow(1)).Role(ui.RoleHeading)
 		if note != "" {
-			ui.Text(c, note).FontSize(design.FontCaption).TextColor(p.TextSecondary).FontFeatures("tnum")
+			ui.Text(note).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.FontFeatures("tnum"))
 		}
 	})
 }
@@ -263,21 +273,21 @@ func sectionTitle(c *ui.Context, p *design.Palette, title, note string) {
 // groupPicked is the group as it will be: its sites in rail order, each
 // numbered; hovering a row shows the buttons to move or remove it. A site
 // that is in more than once gets a name field, to tell its accounts apart.
-func (a *App) groupPicked(c *ui.Context, p *design.Palette) {
+func (a *App) groupPicked(p *design.Palette) {
 	d := &a.dlg.group
-	ui.Column(c.Key("g-picked")).Gap(6).Children(func() {
-		sectionTitle(c, p, T("group.inGroup"), T("group.count", "n", len(d.picked), "max", config.MaxGroupMembers))
+	ui.Column().Key("g-picked").Style(style.Gap(6)).Children(func() {
+		sectionTitle(p, T("group.inGroup"), T("group.count", "n", len(d.picked), "max", config.MaxGroupMembers))
 		if len(d.picked) == 0 {
-			ui.Row(c).Padding(14, 12).Radius(design.RadiusControl).Border(1, p.Divider).Justify(ui.Center).Children(func() {
-				ui.Text(c, T("group.empty")).FontSize(design.FontSmall).TextColor(p.TextSecondary).TextAlign(ui.Center)
+			ui.Row().Style(style.Padding(14, 12), style.Radius(design.RadiusControl), style.BorderWidth(1), style.BorderColor(p.Divider), style.Justify(style.Center)).Children(func() {
+				ui.Text(T("group.empty")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.TextAlign(style.Center))
 			})
 			return
 		}
-		kit.GroupBox(c).Children(func() {
-			ui.Scroll(c).MaxHeight(232).Children(func() {
-				ui.Column(c).Dividers(0.5, p.Divider).Children(func() {
+		kit.GroupBox().Children(func() {
+			ui.ScrollView().Style(style.MaxHeight(232)).Children(func() {
+				ui.Column().Dividers(style.Rule{Width: 0.5, Color: p.Divider}).Children(func() {
 					for i := range d.picked {
-						a.pickedRow(c.Key("pk-"+itoa(d.picked[i].id)), p, i)
+						a.pickedRow(p, i)
 					}
 				})
 			})
@@ -285,46 +295,68 @@ func (a *App) groupPicked(c *ui.Context, p *design.Palette) {
 	})
 }
 
-func (a *App) pickedRow(c *ui.Context, p *design.Palette, i int) {
+func (a *App) pickedRow(p *design.Palette, i int) {
 	d := &a.dlg.group
 	pk := &d.picked[i]
 	src := a.groupSource(pk.src)
 	repeated := d.count(pk.src) > 1
-	row := ui.Row(c).MinHeight(design.Row+4).Padding(6, 10, 6, 10).Gap(10).AlignItems(ui.Center)
-	show := row.Hovered() || row.FocusWithin()
+	hov := ui.NewSignal(false)
+	row := ui.Row().Key(pk.id).Style(style.MinHeight(design.Row+4), style.Padding(6, 10, 6, 10), style.Gap(10), style.Align(style.Center))
+	row.OnHover(func(in bool) { hov.Set(in) })
 	row.Children(func() {
-		kit.Pop(ui.Row(c.Key("n")).Size(20, 20).Radius(10).Center().Shrink(0).Background(p.Accent).Children(func() {
-			ui.Text(c, itoa(i+1)).FontSize(11).FontWeight(design.WeightSemibold).TextColor(p.TextOnAccent).FontFeatures("tnum")
+		kit.Pop(ui.Row().Key("n").Style(style.Width(20), style.Height(20), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Background(p.Accent)).Children(func() {
+			ui.Text(itoa(i+1)).Style(style.FontSize(11), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.TextOnAccent), style.FontFeatures("tnum"))
 		}))
-		groupIcon(c, p, src, 28)
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+		groupIcon(p, src, 28)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
 			if repeated {
 				// Several accounts of one site: name each ("Work", "Home").
 				auto := src.name
 				if n := d.nth(i); n > 1 {
 					auto += " " + itoa(n)
 				}
-				kit.TextField(c.Key("name"), &pk.name, T("group.accountName"), kit.FieldOpts{Placeholder: auto}).Height(26)
+				kit.TextField(&pk.name, T("group.accountName"), kit.FieldOpts{Placeholder: auto}).Key("name").Style(style.Height(26))
 			} else {
-				ui.Text(c, a.pickName(i)).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(a.pickName(i)).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Text), style.SingleLine(true))
 			}
 			sub := src.sub
 			if repeated {
 				sub += " · " + T("group.ownLogin")
 			}
-			ui.Text(c, sub).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+			ui.Text(sub).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.SingleLine(true))
 		})
 		// A fixed slot, so the name fields line up whichever buttons show.
-		ui.Row(c).Width(84).Justify(ui.End).Gap(0).Shrink(0).Opacity(map[bool]float32{true: 1, false: 0.35}[show]).Children(func() {
-			if i > 0 && kit.IconButton(c.Key("up"), icons.ArrowUp, T("sites.up")).Clicked() && !d.busy {
-				d.move(i, -1)
+		ui.Row().Style(
+			style.Width(84), style.Justify(style.End), style.Gap(0), style.NoShrink(true),
+			style.Dynamic(func() style.Attr {
+				if hov.Get() || row.FocusWithin() {
+					return style.Opacity(1)
+				}
+				return style.Opacity(0.35)
+			}),
+		).Children(func() {
+			if i > 0 {
+				kit.IconButton(icons.ArrowUp, T("sites.up")).Key("up").OnClick(func() {
+					if !d.busy {
+						d.move(i, -1)
+						a.bump()
+					}
+				})
 			}
-			if i < len(d.picked)-1 && kit.IconButton(c.Key("down"), icons.ChevronDown, T("sites.down")).Clicked() && !d.busy {
-				d.move(i, +1)
+			if i < len(d.picked)-1 {
+				kit.IconButton(icons.ChevronDown, T("sites.down")).Key("down").OnClick(func() {
+					if !d.busy {
+						d.move(i, +1)
+						a.bump()
+					}
+				})
 			}
-			if kit.IconButton(c.Key("rm"), icons.Close, T("sites.remove")).Clicked() && !d.busy {
-				d.remove(i)
-			}
+			kit.IconButton(icons.Close, T("sites.remove")).Key("rm").OnClick(func() {
+				if !d.busy {
+					d.remove(i)
+					a.bump()
+				}
+			})
 		})
 	})
 }
@@ -332,27 +364,38 @@ func (a *App) pickedRow(c *ui.Context, p *design.Palette, i int) {
 // groupSources lists what can be added: an address field, a folder or
 // HTML file, and the Library's apps. A row adds its site each time it is
 // clicked, so the same site can be in the group for several accounts.
-func (a *App) groupSources(c *ui.Context, p *design.Palette) {
+func (a *App) groupSources(p *design.Palette) {
 	d := &a.dlg.group
 	full := len(d.picked) >= config.MaxGroupMembers
-	ui.Column(c.Key("g-sources")).Gap(8).Children(func() {
-		sectionTitle(c, p, T("group.addSites"), "")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			f := kit.TextField(c.Key("g-addr"), &d.addr, T("group.addr"), kit.FieldOpts{Placeholder: T("group.addr")}).Grow(1)
-			empty := strings.TrimSpace(d.addr) == ""
-			if (f.Submitted() || kit.Button(c.Key("g-addr-add"), T("group.addr.add"), kit.ButtonOpts{Disabled: empty || full}).Clicked()) &&
-				!empty && !d.busy {
-				a.pasteGroupURL(d.addr)
-			}
-			folder := kit.Button(c.Key("g-local"), "", kit.ButtonOpts{Icon: icons.Folder, Tooltip: T("create.addSite.local"), Disabled: full}).
+	addrEmpty := ui.NewSignal(strings.TrimSpace(d.addr) == "")
+	submitAddr := func() {
+		if strings.TrimSpace(d.addr) != "" && !d.busy && !full {
+			a.pasteGroupURL(d.addr)
+			a.bump()
+		}
+	}
+	ui.Column().Key("g-sources").Style(style.Gap(8)).Children(func() {
+		sectionTitle(p, T("group.addSites"), "")
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			kit.TextField(&d.addr, T("group.addr"), kit.FieldOpts{Placeholder: T("group.addr"), OnSubmit: submitAddr}).Key("g-addr").Style(style.Grow(1)).OnChange(func() {
+				addrEmpty.Set(strings.TrimSpace(d.addr) == "")
+			})
+			ui.Dynamic(func() {
+				kit.Button(T("group.addr.add"), kit.ButtonOpts{Disabled: addrEmpty.Get() || full}).Key("g-addr-add").OnClick(submitAddr)
+			})
+			folder := kit.Button("", kit.ButtonOpts{Icon: icons.Folder, Tooltip: T("create.addSite.local"), Disabled: full}).Key("g-local").
 				Label(T("create.addSite.local"))
 			folder.Menu(func(m *ui.Menu) {
-				if m.Item(T("create.addSite.folder")).Chosen() {
-					a.pickLocalSite(true, d.addLocal)
+				addLoc := func(path string) {
+					d.addLocal(path)
+					a.bump()
 				}
-				if m.Item(T("create.addSite.file")).Chosen() {
-					a.pickLocalSite(false, d.addLocal)
-				}
+				m.Item(T("create.addSite.folder")).OnClick(func() {
+					a.pickLocalSite(true, addLoc)
+				})
+				m.Item(T("create.addSite.file")).OnClick(func() {
+					a.pickLocalSite(false, addLoc)
+				})
 			})
 		})
 		var srcs []string
@@ -368,23 +411,27 @@ func (a *App) groupSources(c *ui.Context, p *design.Palette) {
 		if len(srcs) == 0 {
 			return
 		}
-		ui.Scroll(c).MaxHeight(220).Children(func() {
-			ui.Column(c).Gap(2).Padding(0, 10, 0, 0).Children(func() { // room for the scroll bar
+		ui.ScrollView().Style(style.MaxHeight(220)).Children(func() {
+			ui.Column().Style(style.Gap(2), style.Padding(0, 10, 0, 0)).Children(func() { // room for the scroll bar
 				for _, src := range srcs {
-					if a.sourceRow(c.Key("src-"+src), p, src, full) && !d.busy {
-						d.add(src)
-					}
+					src := src
+					a.sourceRow(p, src, full, func() {
+						if !d.busy {
+							d.add(src)
+							a.bump()
+						}
+					})
 				}
 			})
 		})
-		ui.Text(c, T("group.accountsHint")).FontSize(design.FontCaption).TextColor(p.TextSecondary).LineHeight(1.4)
+		ui.Text(T("group.accountsHint")).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.LineHeight(1.4))
 	})
 }
 
 // sourceRow is a site that can be added: its icon and name, and on the
 // right "Add", or once it is in the group how many times and "Add another
-// account". It reports a click.
-func (a *App) sourceRow(c *ui.Context, p *design.Palette, src string, full bool) bool {
+// account".
+func (a *App) sourceRow(p *design.Palette, src string, full bool, onAdd func()) {
 	d := &a.dlg.group
 	s := a.groupSource(src)
 	n := d.count(src)
@@ -392,52 +439,65 @@ func (a *App) sourceRow(c *ui.Context, p *design.Palette, src string, full bool)
 	if n > 0 {
 		action = T("group.addAccount")
 	}
-	row := ui.ButtonBase(c).Row().Justify(ui.Start).Gap(10).AlignItems(ui.Center).Padding(6, 8, 6, 8).Radius(design.RadiusControl).
-		Label(s.name + ", " + action).Cursor(ui.CursorPointer).Transition(design.Transition(c)).Disabled(full)
-	hov := row.Hovered() || row.FocusVisible()
-	if hov && !full {
-		row.Background(p.Hover)
+	hov := ui.NewSignal(false)
+	attrs := []style.Attr{
+		style.Direction(style.Horizontal), style.Justify(style.Start), style.Gap(10),
+		style.Align(style.Center), style.Padding(6, 8, 6, 8), style.Radius(design.RadiusControl),
+		style.Cursor(style.CursorPointer), design.Transition(),
 	}
+	if !full {
+		attrs = append(attrs,
+			style.Hover(style.Background(p.Hover)),
+			style.FocusVisible(style.Background(p.Hover)),
+		)
+	}
+	row := ui.ButtonBase().Key(src).Style(attrs...).Label(s.name + ", " + action).Disabled(full)
+	row.OnHover(func(in bool) { hov.Set(in) })
 	row.Children(func() {
-		groupIcon(c, p, s, 28)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, s.name).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine()
-			ui.Text(c, s.sub).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+		groupIcon(p, s, 28)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+			ui.Text(s.name).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.Text), style.SingleLine(true))
+			ui.Text(s.sub).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.SingleLine(true))
 		})
 		if n > 0 {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(2, 8).Radius(999).Background(p.Accent.Mix(p.Overlay, 0.82)).Shrink(0).Children(func() {
-				kit.Glyph(c, icons.Check, 10, p.Accent)
-				ui.Text(c, T("group.added", "n", n)).FontSize(design.FontCaption).FontWeight(design.WeightMedium).TextColor(p.Accent).FontFeatures("tnum")
+			ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Padding(2, 8), style.Radius(999), style.Background(p.Accent.Mix(p.Overlay, 0.82)), style.NoShrink(true)).Children(func() {
+				kit.Glyph(icons.Check, 10, p.Accent)
+				ui.Text(T("group.added", "n", n)).Style(style.FontSize(design.FontCaption), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Accent), style.FontFeatures("tnum"))
 			})
 		}
-		fg := p.TextSecondary
-		if hov && !full {
-			fg = p.Accent
-		}
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Opacity(map[bool]float32{true: 0.4, false: 1}[full]).Children(func() {
-			kit.Glyph(c, icons.Plus, 12, fg)
-			ui.Text(c, action).FontSize(design.FontSmall).FontWeight(design.WeightMedium).TextColor(fg)
+		ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.Opacity(map[bool]float32{true: 0.4, false: 1}[full])).Children(func() {
+			ui.Dynamic(func() {
+				fg := p.TextSecondary
+				if !full && (hov.Get() || row.FocusVisible()) {
+					fg = p.Accent
+				}
+				kit.Glyph(icons.Plus, 12, fg)
+				ui.Text(action).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(fg))
+			})
 		})
 	})
-	return row.Clicked() && !full
+	if !full && onAdd != nil {
+		row.OnClick(onAdd)
+	}
 }
 
 // groupIcon is a site's icon in the sheet; a pasted address shows a globe
 // until its icon comes.
-func groupIcon(c *ui.Context, p *design.Palette, s groupSrc, size float32) {
+func groupIcon(p *design.Palette, s groupSrc, size float32) {
 	if s.globe {
-		ui.Row(c).Size(size, size).Center().Shrink(0).Radius(size / 4).Background(p.Hover).Children(func() {
-			kit.Glyph(c, icons.Globe, size*0.54, p.TextSecondary)
+		ui.Row().Style(style.Width(size), style.Height(size), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Radius(size/4), style.Background(p.Hover)).Children(func() {
+			kit.Glyph(icons.Globe, size*0.54, p.TextSecondary)
 		})
 		return
 	}
-	kit.AppIcon(c, s.icon, s.name, size)
+	kit.AppIcon(s.icon, s.name, size)
 }
 
 // createGroup makes the group project and opens its settings.
 func (a *App) createGroup() {
 	d := &a.dlg.group
 	d.busy, d.err = true, ""
+	a.bump()
 	req := appservice.GroupRequest{Name: d.name, Actor: "gui"}
 	for i, pk := range d.picked {
 		site := appservice.GroupSite{Name: strings.TrimSpace(pk.name)}
@@ -466,12 +526,14 @@ func (a *App) createGroup() {
 				} else {
 					d.err = err.Error()
 				}
+				a.bump()
 				return
 			}
 			d.open = false
 			a.reload("projects")
 			a.openProject(pr.ID, 1)
 			a.toast(T("group.created"), pr.Config.App.Name, 1)
+			a.bump()
 		})
 	}()
 }
@@ -479,29 +541,29 @@ func (a *App) createGroup() {
 // sitesCard is the Sites card at the top of a group's settings: its
 // websites in rail order, each with its icon; hovering a row shows the
 // buttons to move or remove it; the last row adds one from the Library.
-func (a *App) sitesCard(c *ui.Context, cfg *config.Config, changed func()) {
+func (a *App) sitesCard(cfg *config.Config, changed func()) {
 	g := cfg.App.Group
 	if g == nil || !a.settingHit(T("sites.title"), T("sites.add")) {
 		return
 	}
-	p := design.Of(c)
-	ui.Column(c.Key("sites")).Gap(8).Children(func() {
-		ui.Text(c, T("sites.title")).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text).Padding(0, 2).Role(ui.RoleHeading)
-		kit.GroupBox(c).Children(func() {
-			ui.Column(c).Dividers(0.5, p.Divider).Children(func() {
+	p := design.Of()
+	ui.Column().Key("sites").Style(style.Gap(8)).Children(func() {
+		ui.Text(T("sites.title")).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.Text), style.Padding(0, 2)).Role(ui.RoleHeading)
+		kit.GroupBox().Children(func() {
+			ui.Column().Dividers(style.Rule{Width: 0.5, Color: p.Divider}).Children(func() {
 				for i := range g.Members {
-					a.siteRow(c.Key("site-"+g.Members[i].ID), cfg, i, changed)
+					a.siteRow(cfg, i, changed)
 				}
 				if len(g.Members) < config.MaxGroupMembers {
-					a.addSiteRow(c.Key("site-add"), cfg, changed)
+					a.addSiteRow(cfg, changed)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) siteRow(c *ui.Context, cfg *config.Config, i int, changed func()) {
-	p := design.Of(c)
+func (a *App) siteRow(cfg *config.Config, i int, changed func()) {
+	p := design.Of()
 	g := cfg.App.Group
 	m := g.Members[i]
 	var icon []byte
@@ -512,54 +574,70 @@ func (a *App) siteRow(c *ui.Context, cfg *config.Config, i int, changed func()) 
 	} else if m.IsLocal() {
 		icon = a.letterIcon(m.Name)
 	}
-	row := ui.Row(c).MinHeight(design.Row+4).Padding(8, 14).Gap(12).AlignItems(ui.Center)
-	show := row.Hovered() || row.FocusWithin()
+	hov := ui.NewSignal(false)
+	row := ui.Row().Key(m.ID).Style(style.MinHeight(design.Row+4), style.Padding(8, 14), style.Gap(12), style.Align(style.Center))
+	row.OnHover(func(in bool) { hov.Set(in) })
 	row.Children(func() {
-		kit.AppIcon(c, icon, m.Name, 28)
+		kit.AppIcon(icon, m.Name, 28)
 		repeated := false
 		for j, o := range g.Members {
 			if j != i && o.URL == m.URL && o.Local == m.Local {
 				repeated = true
 			}
 		}
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(1)).Children(func() {
 			if repeated {
 				// Accounts of one site: a name tells them apart in the rail.
-				in := kit.TextField(c.Key("name"), &g.Members[i].Name, T("group.accountName"), kit.FieldOpts{Placeholder: T("group.accountName")}).Height(26)
-				if in.Changed() && strings.TrimSpace(g.Members[i].Name) != "" {
-					changed()
-				}
+				kit.TextField(&g.Members[i].Name, T("group.accountName"), kit.FieldOpts{Placeholder: T("group.accountName")}).Key("name").Style(style.Height(26)).OnChange(func() {
+					if strings.TrimSpace(g.Members[i].Name) != "" {
+						changed()
+					}
+				})
 			} else {
-				ui.Text(c, m.Name).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(m.Name).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Text), style.SingleLine(true))
 			}
 			sub := memberLabel(m)
 			if repeated {
 				sub += " · " + T("group.ownLogin")
 			}
-			ui.Text(c, sub).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine()
+			ui.Text(sub).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.SingleLine(true))
 		})
-		ui.Row(c).Gap(0).Shrink(0).Opacity(map[bool]float32{true: 1, false: 0}[show]).Children(func() {
-			if i > 0 && kit.IconButton(c.Key("up"), icons.ArrowUp, T("sites.up")).Clicked() {
-				g.Members[i-1], g.Members[i] = g.Members[i], g.Members[i-1]
-				syncGroupSource(cfg)
-				changed()
+		ui.Row().Style(
+			style.Gap(0), style.NoShrink(true),
+			style.Dynamic(func() style.Attr {
+				if hov.Get() || row.FocusWithin() {
+					return style.Opacity(1)
+				}
+				return style.Opacity(0)
+			}),
+		).Children(func() {
+			if i > 0 {
+				kit.IconButton(icons.ArrowUp, T("sites.up")).Key("up").OnClick(func() {
+					g.Members[i-1], g.Members[i] = g.Members[i], g.Members[i-1]
+					syncGroupSource(cfg)
+					changed()
+				})
 			}
-			if i < len(g.Members)-1 && kit.IconButton(c.Key("down"), icons.ChevronDown, T("sites.down")).Clicked() {
-				g.Members[i+1], g.Members[i] = g.Members[i], g.Members[i+1]
-				syncGroupSource(cfg)
-				changed()
+			if i < len(g.Members)-1 {
+				kit.IconButton(icons.ChevronDown, T("sites.down")).Key("down").OnClick(func() {
+					g.Members[i+1], g.Members[i] = g.Members[i], g.Members[i+1]
+					syncGroupSource(cfg)
+					changed()
+				})
 			}
-			if len(g.Members) > config.MinGroupMembers && kit.IconButton(c.Key("rm"), icons.Close, T("sites.remove")).Clicked() {
-				g.Members = append(g.Members[:i:i], g.Members[i+1:]...)
-				syncGroupSource(cfg)
-				changed()
+			if len(g.Members) > config.MinGroupMembers {
+				kit.IconButton(icons.Close, T("sites.remove")).Key("rm").OnClick(func() {
+					g.Members = append(g.Members[:i:i], g.Members[i+1:]...)
+					syncGroupSource(cfg)
+					changed()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) addSiteRow(c *ui.Context, cfg *config.Config, changed func()) {
-	p := design.Of(c)
+func (a *App) addSiteRow(cfg *config.Config, changed func()) {
+	p := design.Of()
 	g := cfg.App.Group
 	taken := map[string]bool{}
 	for _, m := range g.Members {
@@ -567,14 +645,14 @@ func (a *App) addSiteRow(c *ui.Context, cfg *config.Config, changed func()) {
 	}
 	// A site already in the group can come again: another account of it.
 	cands := a.groupCandidates()
-	btn := ui.ButtonBase(c).Label(T("sites.add")).Row().MinHeight(design.Row+4).Padding(8, 14).Gap(12).AlignItems(ui.Center).
-		Justify(ui.Start).Cursor(ui.CursorPointer).FocusRing(false)
-	if btn.Hovered() || btn.FocusVisible() {
-		btn.Background(p.Hover)
-	}
+	btn := ui.ButtonBase().Key("add-site").Label(T("sites.add")).Style(
+		style.Direction(style.Horizontal), style.MinHeight(design.Row+4), style.Padding(8, 14),
+		style.Gap(12), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(p.Hover)), style.FocusVisible(style.Background(p.Hover)),
+	).FocusRing(false)
 	btn.Children(func() {
-		ui.Row(c).Size(28, 28).Center().Shrink(0).Radius(8).Border(1, p.Divider).Children(func() { kit.Glyph(c, icons.Plus, 14, p.Accent) })
-		ui.Text(c, T("sites.add")).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Accent)
+		ui.Row().Style(style.Width(28), style.Height(28), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Radius(8), style.BorderWidth(1), style.BorderColor(p.Divider)).Children(func() { kit.Glyph(icons.Plus, 14, p.Accent) })
+		ui.Text(T("sites.add")).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Accent))
 	})
 	addLocal := func(path string) {
 		name := config.RepeatName(localName(path), g.Members)
@@ -582,23 +660,24 @@ func (a *App) addSiteRow(c *ui.Context, cfg *config.Config, changed func()) {
 		changed()
 	}
 	btn.Menu(func(m *ui.Menu) {
-		if m.Item(T("create.addSite.folder")).Chosen() {
+		m.Item(T("create.addSite.folder")).OnClick(func() {
 			a.pickLocalSite(true, addLocal)
-		}
-		if m.Item(T("create.addSite.file")).Chosen() {
+		})
+		m.Item(T("create.addSite.file")).OnClick(func() {
 			a.pickLocalSite(false, addLocal)
-		}
+		})
 		if len(cands) > 0 {
 			m.Separator()
 		}
 		for _, pr := range cands {
-			if m.Item(pr.Config.App.Name).Chosen() {
+			pr := pr
+			m.Item(pr.Config.App.Name).OnClick(func() {
 				m := memberOfProject(pr, nil)
 				m.Name = config.RepeatName(m.Name, g.Members)
 				m.ID = config.MemberID(m.Name, taken)
 				g.Members = append(g.Members, m)
 				changed()
-			}
+			})
 		}
 	})
 }

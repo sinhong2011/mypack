@@ -95,7 +95,7 @@ func TestNavStep(t *testing.T) {
 func TestLibraryArrowKeys(t *testing.T) {
 	svc := fakesvc.New()
 	ctx := context.Background()
-	a := &App{svc: svc}
+	a := &App{svc: svc, rev: ui.NewSignal(uint64(1))}
 	a.projects, _ = svc.ListProjects(ctx)
 	a.installs, _ = svc.ListInstallations(ctx)
 	a.jobs, _ = svc.ListJobs(ctx, "", 200)
@@ -108,25 +108,29 @@ func TestLibraryArrowKeys(t *testing.T) {
 	for _, p := range a.projects {
 		name[p.ID] = p.Config.App.Name
 	}
-	focused := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.libraryView(c)
-		focused = ""
+	focusedName := func() string {
 		for id, h := range a.lib.handles {
-			if h.Focused(c) {
-				focused = name[id]
+			if h.Focused() {
+				return name[id]
 			}
 		}
+		return ""
+	}
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			a.rev.Get()
+			a.libraryView()
+		})
 	}, 1100, 820)
 	settle := func() { tt.Frame(); tt.Frame() }
 	settle()
 	a.lib.handle(a.lib.nav.secs[0][0]).Focus()
 	settle()
-	got := []string{focused}
+	got := []string{focusedName()}
 	for _, k := range []ui.Key{ui.KeyRight, ui.KeyRight, ui.KeyDown, ui.KeyLeft, ui.KeyUp, ui.KeyDown, ui.KeyDown} {
 		tt.Key(0, k)
 		settle()
-		got = append(got, focused)
+		got = append(got, focusedName())
 	}
 	// My Apps: ChatGPT Linear WhatsApp YouTube Music; Groups: Social
 	// Workspace; Not Installed: Discord Excalidraw Figma Notion Spotify /
@@ -136,13 +140,14 @@ func TestLibraryArrowKeys(t *testing.T) {
 		t.Errorf("grid focus path %v, want %v", got, want)
 	}
 	a.lib.view = 1
-	tt.Frame()
+	a.bump()
+	settle()
 	a.lib.handle(a.lib.nav.secs[0][3]).Focus()
 	settle()
 	tt.Key(0, ui.KeyDown)
 	settle()
-	if focused != "Social" {
-		t.Errorf("list Down from the last app focused %q, want Social", focused)
+	if got := focusedName(); got != "Social" {
+		t.Errorf("list Down from the last app focused %q, want Social", got)
 	}
 	// The groups have their own shelf, apart from the single websites.
 	if got := a.lib.nav.secs; len(got) != 3 || len(got[1]) != 2 {

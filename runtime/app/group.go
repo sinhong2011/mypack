@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/net/publicsuffix"
 	"mypack.dev/mypack/pkg/config"
@@ -77,12 +78,30 @@ type group struct {
 	prev      int     // the member shown before the active one
 	splitPct  float32 // first pane share, 0–100
 	splitVert bool    // true: stacked (top/bottom), like Chrome/Arc/Zen
+
+	activeSig    *ui.Signal[int]
+	splitSig     *ui.Signal[int]
+	splitPctSig  *ui.Signal[float32]
+	splitVertSig *ui.Signal[bool]
+	readySig     *ui.Signal[bool]
+	badgeGen     *ui.Signal[int]
 }
 
 // newGroup prepares the members of cfg's group: a local member's site
 // starts serving here (sessions are made later, on the main thread).
 func (a *App) newGroup() (*group, error) {
-	g := &group{a: a, split: -1, prev: -1, splitPct: 50}
+	g := &group{
+		a:            a,
+		split:        -1,
+		prev:         -1,
+		splitPct:     50,
+		activeSig:    ui.NewSignal(0),
+		splitSig:     ui.NewSignal(-1),
+		splitPctSig:  ui.NewSignal[float32](50),
+		splitVertSig: ui.NewSignal(false),
+		readySig:     ui.NewSignal(false),
+		badgeGen:     ui.NewSignal(0),
+	}
 	for i, m := range a.cfg.App.Group.Members {
 		gm := &groupMember{cfg: m, index: len(g.members)}
 		if m.IsLocal() {
@@ -186,13 +205,15 @@ func (g *group) attach(w *mygo.Window) *mygo.Page {
 		a.wirePage(w, m.page,
 			func(e *mygo.NavigateEvent) { g.onNavigate(m, e) },
 			func(req mygo.WindowOpenRequest) *mygo.WindowOptions { return g.onOpen(m, req) })
-		m.page.OnPageTitleUpdated(func(*mygo.TitleEvent) { w.Invalidate() })
 	}
-	a.badges.changed = func() {
-		if w := g.window(); w != nil {
-			w.Invalidate()
+	if a.badges != nil {
+		a.badges.changed = func() {
+			mygo.RunOnMain(func() {
+				g.badgeGen.Set(g.badgeGen.Peek() + 1)
+			})
 		}
 	}
+	g.readySig.Set(true)
 	g.show(start, false)
 	p := g.activePage()
 	a.trackClose(w, p)
@@ -272,11 +293,9 @@ func (g *group) show(i int, focus bool) {
 		a.mu.Unlock()
 	}
 	a.state.Update(func(s *State) { s.GroupActive = m.cfg.ID })
-	if w != nil {
-		w.Invalidate()
-		if focus && m.view != nil {
-			m.view.Focus()
-		}
+	g.syncSignals()
+	if w != nil && focus && m.view != nil {
+		m.view.Focus()
 	}
 }
 
@@ -312,11 +331,32 @@ func (g *group) openSplitLocked() {
 	g.split = o
 }
 
-func (g *group) invalidateLocked() {
-	w := g.win
+func (g *group) syncSignals() {
+	g.mu.Lock()
+	active, split, vert := g.active, g.split, g.splitVert
 	g.mu.Unlock()
-	if w != nil {
-		w.Invalidate()
+	if g.activeSig != nil {
+		g.activeSig.Set(active)
+	}
+	if g.splitSig != nil {
+		g.splitSig.Set(split)
+	}
+	if g.splitVertSig != nil {
+		g.splitVertSig.Set(vert)
+	}
+}
+
+func (g *group) invalidateLocked() {
+	active, split, vert := g.active, g.split, g.splitVert
+	g.mu.Unlock()
+	if g.activeSig != nil {
+		g.activeSig.Set(active)
+	}
+	if g.splitSig != nil {
+		g.splitSig.Set(split)
+	}
+	if g.splitVertSig != nil {
+		g.splitVertSig.Set(vert)
 	}
 }
 
@@ -362,11 +402,11 @@ func (g *group) swapSplit() {
 			a.windows[w] = m.page
 		}
 		a.mu.Unlock()
-		w.Invalidate()
 		if m.view != nil {
 			m.view.Focus()
 		}
 	}
+	g.syncSignals()
 	a.state.Update(func(s *State) { s.GroupActive = m.cfg.ID })
 }
 
@@ -500,51 +540,51 @@ func (g *group) handleIncoming(raw string) bool {
 // ---- view ----
 
 // viewFn draws the rail and the shown members. Main thread.
-func (g *group) viewFn(c *ui.Context) {
-	t := c.Theme()
-	g.mu.Lock()
-	active, split, pct, vert := g.active, g.split, g.splitPct, g.splitVert
-	g.mu.Unlock()
-	if pct <= 0 || pct > 100 {
-		pct = 50
-	}
+func (g *group) viewFn() {
+	c := ui.Current()
+	titleBar := c.TitleBar()
+	ui.Effect(func() {
+		pct := g.splitPctSig.Get()
+		g.mu.Lock()
+		g.splitPct = pct
+		g.mu.Unlock()
+	})
 	top := float32(8)
-	if runtime.GOOS == "darwin" && !g.a.menuBarMode() {
-		top = railTopDarwin
-	}
 	// The rail: a row along the top of the narrow menu-bar panel; down
 	// the inner edge elsewhere (the right one of a sidebar docked left).
 	horizontal := g.a.menuBarMode()
+	if runtime.GOOS == "darwin" && !horizontal {
+		top = railTopDarwin
+	}
 	railRight := g.a.layout() == layoutSidebar && g.a.sidebarEdge() == config.EdgeLeft
 	drawRail := func() {
 		var rail ui.Element
 		if horizontal {
-			rail = ui.Row(c.Key("rail")).Height(railIcon+16).FillWidth().Shrink(0).Gap(4).AlignItems(ui.Center).Padding(0, 8).Background(t.Surface)
+			rail = ui.Row().Key("rail").Style(style.Height(railIcon+16), style.Width(style.Fill), style.NoShrink(true), style.Gap(4), style.Align(style.Center), style.Padding(0, 8), style.Background(style.Palette.Surface))
 		} else {
-			rail = ui.Column(c.Key("rail")).Width(railWidth).FillHeight().Shrink(0).Gap(8).AlignItems(ui.Center).
-				Padding(top, 0, 12, 0).Background(t.Surface).DragWindow()
+			rail = ui.Column().Key("rail").Style(style.Width(railWidth), style.Height(style.Fill), style.NoShrink(true), style.Gap(8), style.Align(style.Center), style.Padding(top, 0, 12, 0), style.Background(style.Palette.Surface)).DragWindow()
 		}
 		rail.Children(func() {
-			for i, m := range g.members {
-				g.railItem(c.Key("m-"+m.cfg.ID), m, i == active, i == split, horizontal)
+			for _, m := range g.members {
+				g.railItem(m, horizontal)
 			}
 			if !horizontal {
-				ui.Spacer(c).Grow(1)
+				ui.Spacer().Style(style.Grow(1))
 			}
-			g.railSplit(c, split >= 0, vert, horizontal)
-			g.railSettings(c, horizontal)
+			g.railSplit(horizontal)
+			g.railSettings(horizontal)
 		})
 		if horizontal {
-			ui.Box(c).Height(1).FillWidth().Background(t.Border)
+			ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
 		} else {
-			ui.Box(c).Width(1).FillHeight().Background(t.Border)
+			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(style.Palette.Border))
 		}
 	}
 	var outer ui.Element
 	if horizontal {
-		outer = ui.Column(c).Fill().Gap(0)
+		outer = ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0))
 	} else {
-		outer = ui.Row(c).Fill().Gap(0)
+		outer = ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0))
 	}
 	outer.Children(func() {
 		if !railRight {
@@ -559,171 +599,260 @@ func (g *group) viewFn(c *ui.Context) {
 		// corner (Windows), the members start under a strip that holds
 		// them, as a title bar would, rather than under the site's own
 		// header.
-		if h := c.TitleBar().Height; h > 0 && !horizontal && runtime.GOOS != "darwin" {
-			col := ui.Column(c).Grow(1).FillHeight().MinWidth(0).Gap(0)
+		if !horizontal && runtime.GOOS != "darwin" {
+			col := ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0), style.Gap(0))
 			col.Children(func() {
-				ui.Box(c.Key("captionstrip")).FillWidth().Height(h).Shrink(0).Background(t.Surface).DragWindow().
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
-				g.drawMembers(c, active, split, &pct, vert)
+				ui.Show(func() bool { return titleBar.Get().Height > 0 }, func() {
+					ui.Box().Key("captionstrip").Style(
+						style.Width(style.Fill),
+						style.Height(func() style.Length { return style.Px(titleBar.Get().Height) }),
+						style.NoShrink(true),
+						style.Background(style.Palette.Surface),
+						style.BorderColor(style.Palette.Border),
+						style.BorderWidth(0, 0, 1, 0),
+					).DragWindow()
+				})
+				g.drawMembers()
 			})
 			return
 		}
-		g.drawMembers(c, active, split, &pct, vert)
+		g.drawMembers()
 	})
-	g.mu.Lock()
-	g.splitPct = pct
-	g.mu.Unlock()
-	g.a.drawDownloadNotice(c)
+	g.a.drawDownloadNotice()
+}
+
+type groupMembersState struct {
+	active int
+	split  int
+	vert   bool
+	ready  bool
 }
 
 // drawMembers draws the shown members: the active one, and the one beside
 // it in a split (side-by-side or stacked).
-func (g *group) drawMembers(c *ui.Context, active, split int, pct *float32, vert bool) {
-	ui.Box(c.Key("members")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Column().Gap(0).Children(func() {
-		if active >= len(g.members) || g.members[active].view == nil {
-			ui.Spacer(c)
-			return
-		}
-		if split < 0 || split >= len(g.members) || g.members[split].view == nil {
-			ui.WebView(c, g.members[active].view).Grow(1)
-			return
-		}
-		first := func() { g.memberPane(c.Key("a"), g.members[active]) }
-		second := func() { g.memberPane(c.Key("b"), g.members[split]) }
-		// Separate keys so rotating does not reuse a Split of the other axis.
-		var panes ui.Element
-		if vert {
-			panes = ui.SplitVerticalPercent(c.Key("split-v"), pct, first, second)
-		} else {
-			panes = ui.SplitPercent(c.Key("split-h"), pct, first, second)
-		}
-		panes.SplitReset(50).Grow(1).FillWidth().FillHeight().MinWidth(0).MinHeight(0)
+func (g *group) drawMembers() {
+	ui.Box().Key("members").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(0), style.Direction(style.Vertical), style.Gap(0)).Children(func() {
+		ui.DynamicOn(func() groupMembersState {
+			return groupMembersState{
+				active: g.activeSig.Get(),
+				split:  g.splitSig.Get(),
+				vert:   g.splitVertSig.Get(),
+				ready:  g.readySig.Get(),
+			}
+		}, func(st groupMembersState) {
+			if st.active < 0 || st.active >= len(g.members) || g.members[st.active].view == nil {
+				ui.Spacer()
+				return
+			}
+			if st.split < 0 || st.split >= len(g.members) || g.members[st.split].view == nil {
+				ui.WebView(g.members[st.active].view).Key(g.members[st.active].cfg.ID).Style(style.Grow(1))
+				return
+			}
+			first := func() {
+				g.memberPane(g.members[st.active])
+			}
+			second := func() {
+				g.memberPane(g.members[st.split])
+			}
+			// Separate keys so rotating does not reuse a Split of the other axis.
+			var panes *ui.SplitElement
+			if st.vert {
+				panes = ui.SplitVerticalPercent(g.splitPctSig, first, second)
+				panes.Reset(50).Key("split-v")
+			} else {
+				panes = ui.SplitPercent(g.splitPctSig, first, second)
+				panes.Reset(50).Key("split-h")
+			}
+			panes.Style(
+				style.Grow(1),
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.MinWidth(0),
+				style.MinHeight(0),
+			)
+		})
 	})
 }
 
-func (g *group) memberPane(c *ui.Context, m *groupMember) {
-	ui.WebView(c, m.view).Fill().MinWidth(0).MinHeight(0)
+func (g *group) memberPane(m *groupMember) {
+	ui.WebView(m.view).Key(m.cfg.ID).Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0))
 }
 
 // railSplit is one Split View control on the rail, above Settings. Click
 // opens the menu (side by side, top and bottom, swap, close), as Chrome
 // and Firefox group split on a single button.
-func (g *group) railSplit(c *ui.Context, on, vert, horizontal bool) {
-	t := c.Theme()
+func (g *group) railSplit(horizontal bool) {
 	slotW := float32(railWidth)
 	if horizontal {
 		slotW = railIcon + 8
 	}
-	glyph := columnsGlyph
-	if on && vert {
-		glyph = rowsGlyph
-	}
-	btn := ui.ButtonBase(c.Key("split")).Size(slotW, railIcon).Radius(10).
-		Label("Split View").Tooltip("Split View").FocusRing(false).Cursor(ui.CursorPointer).
-		AlignItems(ui.Center).Justify(ui.Center)
-	if on {
-		btn.Background(t.Accent.Alpha(0.18))
-	} else if btn.Hovered() || btn.FocusVisible() {
-		btn.Background(t.SurfaceHover)
-	}
+	isOn := func() bool { return g.splitSig.Get() >= 0 }
+	isVert := func() bool { return g.splitVertSig.Get() }
+	btn := ui.ButtonBase().Key("split").Style(
+		style.Width(slotW),
+		style.Height(railIcon),
+		style.Radius(10),
+		style.Cursor(style.CursorPointer),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.When(isOn, style.Background(style.Palette.Accent.Alpha(0.18))),
+		style.When(func() bool { return !isOn() },
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.FocusVisible(style.Background(style.Palette.SurfaceHover)),
+		),
+	).Label("Split View").Tooltip("Split View").FocusRing(false)
+
 	btn.Children(func() {
-		col := t.TextMuted
-		if on {
-			col = t.Accent
-		}
-		ui.Icon(c, glyph).FontSize(18).TextColor(col)
+		ui.Show(func() bool { return isOn() && isVert() }, func() {
+			ui.Icon(rowsGlyph).Style(style.FontSize(18), style.TextColor(style.Palette.Accent))
+		}, func() {
+			ui.Icon(columnsGlyph).Style(style.FontSize(18), style.TextColor(func() style.Color {
+				if isOn() {
+					return style.Palette.Accent
+				}
+				return style.Palette.TextMuted
+			}))
+		})
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("Split Side by Side").Radio(on && !vert).Chosen() {
+		on := g.splitSig.Peek() >= 0
+		vert := g.splitVertSig.Peek()
+		m.Item("Split Side by Side").Radio(on && !vert).OnClick(func() {
 			g.setSplitVert(false)
-		}
-		if m.Item("Split Top and Bottom").Radio(on && vert).Chosen() {
+		})
+		m.Item("Split Top and Bottom").Radio(on && vert).OnClick(func() {
 			g.setSplitVert(true)
-		}
+		})
 		m.Separator()
-		if m.Item("Swap Sides").Disabled(!on).Chosen() {
+		m.Item("Swap Sides").Disabled(!on).OnClick(func() {
 			g.swapSplit()
-		}
-		if m.Item("Close Split View").Disabled(!on).Chosen() {
+		})
+		m.Item("Close Split View").Disabled(!on).OnClick(func() {
 			g.toggleSplit()
-		}
-	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopEnd, Self: ui.AnchorTopStart})
+		})
+	}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideRight, Align: style.Start}})
 }
 
 // railSettings is the Settings control at the end of the rail. Group
 // windows hide the title bar, so Linux/Windows would otherwise have no
 // menu-bar Settings.
-func (g *group) railSettings(c *ui.Context, horizontal bool) {
-	t := c.Theme()
+func (g *group) railSettings(horizontal bool) {
 	slotW := float32(railWidth)
 	if horizontal {
 		slotW = railIcon + 8
 	}
-	btn := ui.Box(c.Key("settings")).Size(slotW, railIcon).Radius(10).
-		Role(ui.RoleButton).Label("Settings").Tooltip("Settings…").Focusable().
-		AlignItems(ui.Center).Justify(ui.Center)
-	if btn.Hovered() {
-		btn.Background(t.SurfaceHover)
-	}
+	btn := ui.Box().Key("settings").Style(
+		style.Width(slotW),
+		style.Height(railIcon),
+		style.Radius(10),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+	).Role(ui.RoleButton).Label("Settings").Tooltip("Settings…").Focusable()
+
 	btn.Children(func() {
-		ui.Icon(c, settingsGlyph).FontSize(18).TextColor(t.TextMuted)
+		ui.Icon(settingsGlyph).Style(style.FontSize(18), style.TextColor(style.Palette.TextMuted))
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		g.a.openSettings()
-	}
+	})
 }
 
 // railItem is a member's icon: its picture (else its initial), a marker
 // when it shows, and its unread count.
-func (g *group) railItem(c *ui.Context, m *groupMember, active, beside, horizontal bool) {
-	t := c.Theme()
-	label := ""
-	if m.page != nil {
-		label = g.a.badges.pageLabel(m.page)
-	}
+func (g *group) railItem(m *groupMember, horizontal bool) {
+	c := ui.Current()
+	isActive := func() bool { return g.activeSig.Get() == m.index }
+	isBeside := func() bool { return g.splitSig.Get() == m.index }
+	badgeLabel := ui.NewMemo(func() string {
+		_ = g.badgeGen.Get()
+		if m.page == nil || g.a.badges == nil {
+			return ""
+		}
+		return g.a.badges.pageLabel(m.page)
+	})
 	slotW := float32(railWidth)
 	if horizontal {
 		slotW = railIcon + 8
 	}
-	ui.Box(c).Size(slotW, railIcon).Children(func() {
-		if active || beside {
-			bar := ui.Box(c).Absolute().Left(0).Top(8).Size(3, railIcon-16).Radius(1.5)
+	ui.Box().Key(m.cfg.ID).Style(style.Width(slotW), style.Height(railIcon)).Children(func() {
+		ui.Show(func() bool { return isActive() || isBeside() }, func() {
+			pos := style.Of(style.Left(0), style.Top(8), style.Width(3), style.Height(railIcon-16))
 			if horizontal {
-				bar = ui.Box(c).Absolute().Left(12).Top(railIcon+3).Size(railIcon-16, 3).Radius(1.5)
+				pos = style.Of(style.Left(12), style.Top(railIcon+3), style.Width(railIcon-16), style.Height(3))
 			}
-			if active {
-				bar.Background(t.Accent)
-			} else {
-				bar.Background(t.TextMuted)
-			}
+			ui.Box().Style(
+				style.Position(style.Absolute),
+				pos,
+				style.Radius(1.5),
+				style.Background(func() style.Color {
+					if isActive() {
+						return style.Palette.Accent
+					}
+					return style.Palette.TextMuted
+				}),
+			)
+		})
+		btnAttrs := []style.Attr{
+			style.Position(style.Absolute),
+			style.Left((slotW - railIcon) / 2),
+			style.Top(0),
+			style.Width(railIcon),
+			style.Height(railIcon),
+			style.Radius(10),
+			style.Overflow(style.Clip),
+			ui.LiveOpacity(func() float32 {
+				if isActive() {
+					return 1
+				}
+				return 0.82
+			}),
 		}
-		btn := ui.Box(c.Key("btn")).Absolute().Left((slotW-railIcon)/2).Top(0).Size(railIcon, railIcon).Radius(10).Clip().
+		if m.icon == nil {
+			btnAttrs = append(btnAttrs,
+				style.Background(func() style.Color {
+					t := c.Theme()
+					return t.Accent.Mix(t.Surface, 0.75)
+				}),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			)
+		}
+		btn := ui.Box().Key("btn").Style(btnAttrs...).
 			Role(ui.RoleButton).Label(m.cfg.Name).Tooltip(m.cfg.Name).Focusable()
 		if m.icon != nil {
-			btn.Children(func() { ui.Image(c, m.icon).Size(railIcon, railIcon).Fit(ui.Cover) })
+			btn.Children(func() {
+				switch img := m.icon.(type) {
+				case *ui.Bitmap:
+					ui.Image(img).Fit(ui.Cover).Style(style.Width(railIcon), style.Height(railIcon))
+				case *ui.SVG:
+					ui.Image(img).Fit(ui.Cover).Style(style.Width(railIcon), style.Height(railIcon))
+				}
+			})
 		} else {
-			btn.Background(t.Accent.Mix(t.Surface, 0.75)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, initial(m.cfg.Name)).FontSize(17).Bold().TextColor(t.Accent)
+			btn.Children(func() {
+				ui.Text(initial(m.cfg.Name)).Style(style.FontSize(17), style.FontWeight(style.Bold), style.TextColor(style.Palette.Accent))
 			})
 		}
-		if !active {
-			btn.Opacity(0.82)
-		}
-		if btn.Clicked() {
+		btn.OnClick(func() {
 			g.show(m.index, true)
-		}
+		})
 		btn.ContextMenu(func(menu *ui.Menu) {
-			if menu.Item("Split to the Right").Disabled(active).Chosen() {
+			active := g.activeSig.Peek() == m.index
+			beside := g.splitSig.Peek() == m.index
+			menu.Item("Split to the Right").Disabled(active).OnClick(func() {
 				g.splitWith(m.index, false)
-			}
-			if menu.Item("Split Below").Disabled(active).Chosen() {
+			})
+			menu.Item("Split Below").Disabled(active).OnClick(func() {
 				g.splitWith(m.index, true)
-			}
-			if beside && menu.Item("Close Split View").Chosen() {
-				g.toggleSplit()
+			})
+			if beside {
+				menu.Item("Close Split View").OnClick(func() {
+					g.toggleSplit()
+				})
 			}
 			menu.Separator()
-			if menu.Item("Open in Browser").Chosen() {
+			menu.Item("Open in Browser").OnClick(func() {
 				u := m.home
 				if m.page != nil {
 					if cur := m.page.URL(); isWebURL(cur) {
@@ -733,20 +862,23 @@ func (g *group) railItem(c *ui.Context, m *groupMember, active, beside, horizont
 				if isWebURL(u) {
 					openExternal(u)
 				}
-			}
-			if menu.Item("Reload").Chosen() && m.page != nil {
-				m.page.Reload()
-			}
-			if menu.Item("Go to Home Page").Chosen() && m.page != nil {
-				_ = m.page.LoadURL(m.home)
-			}
-		})
-		if label != "" {
-			ui.Box(c).Absolute().Right(max(0, (slotW-railIcon)/2-6)).Top(-4).Children(func() {
-				ui.Text(c, label).FontSize(10).Bold().TextColor(ui.RGB(255, 255, 255)).Background(ui.RGB(235, 64, 52)).
-					Radius(8).Padding(1, 5).SingleLine()
 			})
-		}
+			menu.Item("Reload").OnClick(func() {
+				if m.page != nil {
+					m.page.Reload()
+				}
+			})
+			menu.Item("Go to Home Page").OnClick(func() {
+				if m.page != nil {
+					_ = m.page.LoadURL(m.home)
+				}
+			})
+		})
+		ui.Show(func() bool { return badgeLabel.Get() != "" }, func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Right(max(0, (slotW-railIcon)/2-6)), style.Top(-4)).Children(func() {
+				ui.Text(badgeLabel).Style(style.FontSize(10), style.FontWeight(style.Bold), style.TextColor(style.RGB(255, 255, 255)), style.Background(style.RGB(235, 64, 52)), style.Radius(8), style.Padding(1, 5), style.SingleLine(true))
+			})
+		})
 	})
 }
 

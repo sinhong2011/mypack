@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -40,7 +41,9 @@ type launcherState struct {
 	shown      bool
 	query      string
 	sel        int
-	input      ui.Handle
+	input      ui.Element
+	querySig   *ui.Signal[string]
+	selSig     *ui.Signal[int]
 	registered string // the accelerator held, "" none
 	height     int    // the window's content height last given
 }
@@ -108,14 +111,22 @@ func (a *App) toggleLauncher() {
 		l.win.OnBlur(func() { a.hideLauncher() })
 	}
 	l.query, l.sel = "", 0
+	if l.querySig != nil {
+		l.querySig.Set("")
+	}
+	if l.selSig != nil {
+		l.selSig.Set(0)
+	}
 	l.fit(len(a.launcherItems("")), "")
 	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
 	l.win.SetPosition(d.WorkArea.X+(d.WorkArea.Width-launcherW)/2, d.WorkArea.Y+d.WorkArea.Height/5)
 	l.shown = true
 	l.win.Show()
 	l.win.Focus()
-	l.input.Focus()
-	l.win.Invalidate()
+	if l.input.Valid() {
+		l.input.Focus()
+	}
+	a.bump()
 }
 
 // fit sizes the launcher's window to n results for query q.
@@ -175,7 +186,12 @@ func (a *App) launcherItems(q string) []launchItem {
 		}
 		it := launchItem{key: "app:" + in.ID, name: in.Name, sub: site, icon: in.IconPNG, pinned: pinned,
 			open: func() { a.openInstall(in.ID) },
-			show: func() { a.showWindow(); a.nav(secLibrary); a.dlg.details = detailsDialog{open: true, id: in.ID} }}
+			show: func() {
+				a.showWindow()
+				a.nav(secLibrary)
+				a.dlg.details = detailsDialog{open: true, id: in.ID}
+				a.bump()
+			}}
 		if in.State == domain.InstallMissing {
 			it.sub = T("status.missing")
 			it.open = it.show
@@ -236,15 +252,20 @@ func (a *App) launcherItems(q string) []launchItem {
 	return out
 }
 
-func (a *App) launcherView(c *ui.Context) {
+func (a *App) launcherView() {
+	a.ensureSignals()
+	design.Apply()
+	c := ui.Current()
 	l := &a.launcher
-	p := design.Of(c)
-	c.Root().Background(p.Overlay)
-	items := a.launcherItems(l.query)
-	if l.sel >= len(items) {
-		l.sel = max(0, len(items)-1)
-	}
+	c.Root().Style(style.Background(palOverlay))
+
+	querySig := ui.NewSignal(l.query)
+	selSig := ui.NewSignal(l.sel)
+	l.querySig = querySig
+	l.selSig = selSig
+
 	run := func(i int, inMyPack bool) {
+		items := a.launcherItems(querySig.Peek())
 		if i < 0 || i >= len(items) {
 			return
 		}
@@ -254,26 +275,28 @@ func (a *App) launcherView(c *ui.Context) {
 		} else {
 			items[i].open()
 		}
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.bump()
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.hideLauncher()
-	}
-	l.fit(len(items), l.query)
-	ui.Column(c).Width(launcherW).Shrink(0).Children(func() {
-		ui.Row(c).Height(launcherFieldH).Shrink(0).Padding(0, 18).Gap(12).AlignItems(ui.Center).DragWindow().Children(func() {
-			kit.Glyph(c, icons.Search, 19, p.TextTertiary)
-			in := ui.TextInputBase(c.Key("q"), &l.query).Bind(&l.input).Grow(1).MinWidth(0).FocusRing(false).FontSize(design.FontTitle2).
-				Placeholder(T("launcher.placeholder")).PlaceholderColor(p.TextTertiary).TextColor(p.Text).Label(T("launcher.placeholder"))
-			in.OnTextKey(func(k ui.TextKey) bool {
+	})
+
+	ui.Column().Style(style.Width(launcherW), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Height(launcherFieldH), style.NoShrink(true), style.Padding(0, 18), style.Gap(12), style.Align(style.Center)).DragWindow().Children(func() {
+			kit.Glyph(icons.Search, 19, scTextTert)
+			inp := ui.TextInputBase(querySig).Placeholder(T("launcher.placeholder"))
+			inp.OnTextKey(func(k ui.TextKey) bool {
+				items := a.launcherItems(querySig.Peek())
 				switch k.Key {
 				case ui.KeyDown:
-					l.sel = min(l.sel+1, len(items)-1)
+					if len(items) > 0 {
+						l.sel = min(l.sel+1, len(items)-1)
+						selSig.Set(l.sel)
+					}
 					return true
 				case ui.KeyUp:
 					l.sel = max(l.sel-1, 0)
+					selSig.Set(l.sel)
 					return true
 				case ui.KeyEnter:
 					run(l.sel, k.Mods&ui.Cmd != 0)
@@ -284,68 +307,94 @@ func (a *App) launcherView(c *ui.Context) {
 				}
 				return false
 			})
-			if in.Changed() {
+			inp.Key("q").Ref(&l.input).Style(
+				style.Grow(1), style.MinWidth(0),
+				style.FontSize(design.FontTitle2),
+				style.PlaceholderColor(scTextTert), style.TextColor(ldText),
+			).FocusRing(false).Label(T("launcher.placeholder")).OnChange(func() {
+				l.query = querySig.Peek()
 				l.sel = 0
-			}
-			kit.BrandMark(c, 20)
+				selSig.Set(0)
+			})
+			kit.BrandMark(20)
 		})
-		if len(items) == 0 && strings.TrimSpace(l.query) == "" {
-			return // no apps yet: just the field
-		}
-		kit.Hairline(c)
-		ui.Column(c).Padding(launcherListPad).Gap(launcherRowGap).Shrink(0).Role(ui.RoleListBox).Label(T("launcher.results")).Children(func() {
-			if len(items) == 0 {
-				ui.Row(c).Height(launcherRowH).PaddingX(14).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("palette.empty")).FontSize(design.FontBody).TextColor(p.TextTertiary)
-				})
-				return
+		ui.Dynamic(func() {
+			a.rev.Get()
+			q := querySig.Get()
+			l.query = q
+			sel := selSig.Get()
+			items := a.launcherItems(q)
+			if sel >= len(items) {
+				sel = max(0, len(items)-1)
+				l.sel = sel
 			}
-			for i, it := range items {
-				i, it := i, it
-				on := i == l.sel
-				row := ui.ButtonBase(c.Key(it.key)).Label(it.name).Row().Justify(ui.Start).Height(launcherRowH).Shrink(0).PaddingX(12).Gap(12).
-					AlignItems(ui.Center).Radius(design.RadiusCard - 2).Cursor(ui.CursorPointer).Role(ui.RoleOption).Selected(on).
-					FocusRing(false).Description(it.sub)
-				if on {
-					row.Background(p.Selected)
-				}
-				if row.Hovered() {
-					l.sel = i
-				}
-				row.Children(func() {
-					if it.glyph != nil {
-						ui.Row(c).Size(28, 28).Center().Radius(7).Background(p.Fill).Children(func() {
-							kit.Glyph(c, it.glyph, 15, p.TextSecondary)
-						})
-					} else {
-						kit.AppIconOpts(c, it.icon, it.name, 28, kit.IconOpts{})
-					}
-					ui.Column(c).Grow(1).MinWidth(0).Gap(0).Children(func() {
-						ui.Text(c, it.name).FontSize(design.FontBodyLG).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine()
-						if it.sub != "" {
-							ui.Text(c, it.sub).FontSize(design.FontCaption).TextColor(p.TextTertiary).SingleLine()
-						}
+			l.fit(len(items), q)
+			if len(items) == 0 && strings.TrimSpace(q) == "" {
+				return // no apps yet: just the field
+			}
+			kit.Hairline()
+			ui.Column().Style(style.Padding(launcherListPad), style.Gap(launcherRowGap), style.NoShrink(true)).Role(ui.RoleListBox).Label(T("launcher.results")).Children(func() {
+				if len(items) == 0 {
+					ui.Row().Style(style.Height(launcherRowH), style.Padding(0, 14, 0, 14), style.Align(style.Center)).Children(func() {
+						ui.Text(T("palette.empty")).Style(style.FontSize(design.FontBody), style.TextColor(scTextTert))
 					})
-					if it.pinned {
-						kit.Glyph(c, icons.Pin, 13, p.TextTertiary).AccessHidden(true)
+					return
+				}
+				for i, it := range items {
+					i, it := i, it
+					on := i == sel
+					attrs := []style.Attr{
+						style.Direction(style.Horizontal), style.Justify(style.Start),
+						style.Height(launcherRowH), style.NoShrink(true),
+						style.Padding(0, 12, 0, 12), style.Gap(12),
+						style.Align(style.Center), style.Radius(design.RadiusCard - 2),
+						style.Cursor(style.CursorPointer),
 					}
 					if on {
-						selHint(c, T("action.open"))
+						attrs = append(attrs, style.Background(palSelected))
 					}
-				})
-				if row.Clicked() {
-					run(i, false)
+					row := ui.ButtonBase().Key(it.key).Label(it.name).Style(attrs...).Role(ui.RoleOption).Selected(on).
+						FocusRing(false).Description(it.sub)
+					row.OnHover(func(in bool) {
+						if in && l.sel != i {
+							l.sel = i
+							selSig.Set(i)
+						}
+					})
+					row.Children(func() {
+						if it.glyph != nil {
+							ui.Row().Style(style.Width(28), style.Height(28), style.Align(style.Center), style.Justify(style.Center), style.Radius(7), style.Background(scFill)).Children(func() {
+								kit.Glyph(it.glyph, 15, ldTextSec)
+							})
+						} else {
+							kit.AppIconOpts(it.icon, it.name, 28, kit.IconOpts{})
+						}
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(0)).Children(func() {
+							ui.Text(it.name).Style(style.FontSize(design.FontBodyLG), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldText), style.SingleLine(true))
+							if it.sub != "" {
+								ui.Text(it.sub).Style(style.FontSize(design.FontCaption), style.TextColor(scTextTert), style.SingleLine(true))
+							}
+						})
+						if it.pinned {
+							kit.Glyph(icons.Pin, 13, scTextTert).AccessHidden(true)
+						}
+						if on {
+							selHint(T("action.open"))
+						}
+					})
+					row.OnClick(func() {
+						run(i, false)
+					})
 				}
-			}
-		})
-		ui.Row(c).MinHeight(launcherFootH).Grow(1).Shrink(0).Padding(0, 16).Gap(14).AlignItems(ui.Center).Background(p.Sunken).Children(func() {
-			for _, h := range [][2]string{{"↩", T("action.open")}, {cmdEnter(), T("launcher.showInMyPack")}, {"esc", T("launcher.close")}} {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, h[0]).FontSize(design.FontCaption).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary).
-						Padding(1, 6).Radius(5).Background(p.Fill)
-					kit.Footnote(c, h[1])
-				})
-			}
+			})
+			ui.Row().Style(style.MinHeight(launcherFootH), style.Grow(1), style.NoShrink(true), style.Padding(0, 16), style.Gap(14), style.Align(style.Center), style.Background(palSunken)).Children(func() {
+				for _, h := range [][2]string{{"↩", T("action.open")}, {cmdEnter(), T("launcher.showInMyPack")}, {"esc", T("launcher.close")}} {
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Text(h[0]).Style(style.FontSize(design.FontCaption), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldTextSec), style.Padding(1, 6), style.Radius(5), style.Background(scFill))
+						kit.Footnote(h[1])
+					})
+				}
+			})
 		})
 	})
 }

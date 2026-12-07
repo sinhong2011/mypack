@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -310,9 +311,10 @@ func stepsDone(states []kit.StepState) bool {
 // buildSteps draws the live step list for a build, centred under the
 // stage, with Cancel (Esc) under it while it runs. compact drops the
 // opened rows and Cancel (the flyout, the HUD).
-func (a *App) buildSteps(c *ui.Context, pr *domain.Project, j *domain.BuildJob, compact, onDark bool) {
+func (a *App) buildSteps(pr *domain.Project, j *domain.BuildJob, compact, onDark bool) {
+	c := ui.Current()
 	if !compact && j.Status != domain.JobFailed && j.Status != domain.JobCancelled && j.Status != domain.JobAwaitingApproval {
-		a.magicCaption(c, pr, j)
+		a.magicCaption(pr, j)
 		return
 	}
 	t, states := a.jobSteps(pr, j)
@@ -328,7 +330,7 @@ func (a *App) buildSteps(c *ui.Context, pr *domain.Project, j *domain.BuildJob, 
 	}
 	f, definite := overallProgress(*j, jobBuildsProject(*j))
 	if st.advance(stageTitle(*j), a.statusDetail(*j), f, definite, time.Now()) {
-		c.After(detailEvery)
+		c.After(detailEvery, func() { a.bump() })
 	}
 	rows := make([]kit.TaskStep, len(t.plan))
 	for i, k := range t.plan {
@@ -360,13 +362,26 @@ func (a *App) buildSteps(c *ui.Context, pr *domain.Project, j *domain.BuildJob, 
 			if pr != nil {
 				pid = pr.ID
 			}
-			r.Body = func() { a.failureBody(c, e, j.ID, a.fixesFor(e, pid, nil)) }
+			r.Body = func() { a.failureBody(e, j.ID, a.fixesFor(e, pid, nil)) }
 		}
 		rows[i] = r
 	}
 	// Three or more finished steps fold into one summary row, which stays
 	// as the way to fold them again once opened.
-	opts := kit.TaskListOpts{Compact: compact, OnDark: onDark, ViewLog: T("build.viewLog"), MaxWidth: 520}
+	opts := kit.TaskListOpts{
+		Compact:  compact,
+		OnDark:   onDark,
+		ViewLog:  T("build.viewLog"),
+		MaxWidth: 520,
+		OnSummary: func() {
+			t.open = !t.open
+			a.bump()
+		},
+		OnViewLog: func() {
+			a.logOpen[j.ID] = !a.logOpen[j.ID]
+			a.bump()
+		},
+	}
 	if n := foldAt(states, false); n > 0 {
 		var d time.Duration
 		for _, k := range t.plan[:n] {
@@ -375,30 +390,25 @@ func (a *App) buildSteps(c *ui.Context, pr *domain.Project, j *domain.BuildJob, 
 		opts.Summary = T("steps.summary", "n", n, "time", secs(d))
 		opts.Fold = foldAt(states, t.open)
 	}
-	box := ui.Column(c.Key("steps")).FillWidth().MaxWidth(520).AlignItems(ui.Center).Gap(0)
+	boxAttrs := []style.Attr{style.Width(style.Fill), style.MaxWidth(520), style.Align(style.Center), style.Gap(0)}
 	if !compact {
-		box.Width(420).MaxWidthPercent(100)
+		boxAttrs = append(boxAttrs, style.Width(420), style.MaxWidth(style.Percent(100)))
 	}
+	box := ui.Column().Key("steps").Style(boxAttrs...)
 	kit.Reveal(box)
 	box.Children(func() {
-		res := kit.TaskList(c, rows, opts)
-		if res.Summary {
-			t.open = !t.open
-		}
-		if res.ViewLog {
-			a.logOpen[j.ID] = !a.logOpen[j.ID]
-		}
+		kit.TaskList(rows, opts)
 		if compact {
 			return
 		}
 		if j.Status == domain.JobRunning || j.Status == domain.JobQueued || j.Status == domain.JobAwaitingApproval {
 			id := j.ID
-			if kit.Button(c.Key("cancel"), T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Margin(8, 0, 0, 0).Clicked() {
+			kit.Button(T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("cancel").Style(style.FontWeight(style.Weight(design.WeightRegular)), style.Margin(8, 0, 0, 0)).OnClick(func() {
 				a.cancelJob(id)
-			}
-			if c.Shortcut(0, ui.KeyEscape) {
+			})
+			ui.Shortcut(0, ui.KeyEscape, func() {
 				a.cancelJob(id)
-			}
+			})
 		}
 	})
 }
@@ -407,7 +417,7 @@ func (a *App) buildSteps(c *ui.Context, pr *domain.Project, j *domain.BuildJob, 
 // build (and its Install & Open) runs, collapsing into the result bar when
 // it is done; a failure keeps the list, its failed row open, over the
 // result bar in its failed state.
-func (a *App) buildFooter(c *ui.Context, pr *domain.Project, j *domain.BuildJob) {
+func (a *App) buildFooter(pr *domain.Project, j *domain.BuildJob) {
 	_, states := a.jobSteps(pr, j)
 	switch {
 	case j.Status == domain.JobCancelled:
@@ -415,17 +425,17 @@ func (a *App) buildFooter(c *ui.Context, pr *domain.Project, j *domain.BuildJob)
 		// The runtime download is asked here, as the caption; the
 		// project's own build asks in the stage.
 		if asksRuntime(j) {
-			a.runtimeAsk(c, j)
+			a.runtimeAsk(j)
 		}
 	case j.Status == domain.JobFailed:
-		ui.Column(c.Key("failed")).AlignItems(ui.Center).Gap(14).Children(func() {
-			a.buildSteps(c, pr, j, false, false)
-			a.resultBar(c, pr, j)
+		ui.Column().Key("failed").Style(style.Align(style.Center), style.Gap(14)).Children(func() {
+			a.buildSteps(pr, j, false, false)
+			a.resultBar(pr, j)
 		})
 	case j.Status == domain.JobSucceeded && stepsDone(states):
-		a.resultBar(c, pr, j)
+		a.resultBar(pr, j)
 	default:
-		a.buildSteps(c, pr, j, false, false)
+		a.buildSteps(pr, j, false, false)
 	}
 }
 

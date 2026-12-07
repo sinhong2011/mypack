@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -13,6 +14,16 @@ import (
 	"mypack.dev/mypack/internal/desktop/kit/icons"
 	"mypack.dev/mypack/internal/domain"
 	"mypack.dev/mypack/pkg/config"
+)
+
+var (
+	palScrim        = style.LightDark(design.Light.Scrim, design.Dark.Scrim)
+	palOverlay      = style.LightDark(design.Light.Overlay, design.Dark.Overlay)
+	palBorderStrong = style.LightDark(design.Light.BorderStrong, design.Dark.BorderStrong)
+	palSelected     = style.LightDark(design.Light.Selected, design.Dark.Selected)
+	palRaised       = style.LightDark(design.Light.Raised, design.Dark.Raised)
+	palSunken       = style.LightDark(design.Light.Sunken, design.Dark.Sunken)
+	palAccentText   = style.LightDark(design.Light.AccentText, design.Dark.AccentText)
 )
 
 // The command palette (⌘K): one keyboard-first place for every app,
@@ -89,7 +100,7 @@ func (a *App) paletteApps() []cmdItem {
 		}
 		it := cmdItem{key: "app:" + in.ID, icon: in.IconPNG, name: in.Name, title: in.Name, sub: site, pid: in.ProjectID, at: in.LastManagedAt,
 			run: func() { a.openInstall(in.ID) }, runLabel: T("action.open"),
-			alt: func() { a.dlg.details = detailsDialog{open: true, id: in.ID} }, altLabel: T("action.details")}
+			alt: func() { a.dlg.details = detailsDialog{open: true, id: in.ID}; a.bump() }, altLabel: T("action.details")}
 		if st, tone := a.installStatus(&in); tone != kit.ToneSuccess && tone != kit.ToneNeutral {
 			it.sub, it.subTone = st, tone
 		}
@@ -235,52 +246,85 @@ func (a *App) setAppearance(mode string) {
 	a.saveSettings()
 }
 
-func (a *App) paletteView(c *ui.Context) {
+func (a *App) paletteView() {
 	ps := &a.palette
-	if !ps.open {
-		return
-	}
-	p := design.Of(c)
-	items := a.paletteItems()
-	if ps.sel >= len(items) {
-		ps.sel = max(0, len(items)-1)
-	}
-	run := func(i int, alt bool) {
-		if i < 0 || i >= len(items) {
-			return
+	open := ui.NewSignal(ps.open)
+	ui.Watch(func() bool {
+		a.rev.Get()
+		return ps.open
+	}, func(want, _ bool) {
+		if open.Peek() != want {
+			open.Set(want)
 		}
-		it := items[i]
-		if alt && it.alt == nil {
-			return
+	})
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && ps.open {
+			ps.open = false
+			a.bump()
 		}
-		ps.open = false
-		if alt {
-			it.alt()
-		} else {
-			it.run()
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		querySig := ui.NewSignal(ps.query)
+		selSig := ui.NewSignal(ps.sel)
+		run := func(i int, alt bool) {
+			ps.query = querySig.Peek()
+			items := a.paletteItems()
+			if i < 0 || i >= len(items) {
+				return
+			}
+			it := items[i]
+			if alt && it.alt == nil {
+				return
+			}
+			ps.open = false
+			open.Set(false)
+			if alt {
+				it.alt()
+			} else {
+				it.run()
+			}
+			a.bump()
 		}
-	}
-	move := func(d int) {
-		if len(items) > 0 {
-			ps.sel = (ps.sel + d + len(items)) % len(items)
-			ps.moved = true
+		move := func(d int) {
+			ps.query = querySig.Peek()
+			items := a.paletteItems()
+			if len(items) > 0 {
+				ps.sel = (ps.sel + d + len(items)) % len(items)
+				ps.moved = true
+				selSig.Set(ps.sel)
+			}
 		}
-	}
-	ui.DialogBase(c.Key("palette"), &ps.open, func(backdrop, panel ui.Element) {
+
 		fade := design.Tween(design.MotionBase, design.EaseStd)
 		kit.MarkModal()
-		backdrop.Background(p.Scrim).Justify(ui.Start).Padding(88, 24, 24, 24).
-			Transition(ui.ElementTransition{Animation: &fade, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
-		panel.Width(640).MaxWidthPercent(100).Gap(0).Radius(design.RadiusPanel+2).Background(p.Overlay).Border(0.5, p.BorderStrong).Clip().
-			Transition(ui.ElementTransition{Animation: &design.Spring, Enter: &ui.Motion{Y: -8, Scale: 0.97}, Exit: &ui.Motion{Y: -4, Scale: 0.97}}).
-			Label(T("palette.placeholder"))
-		design.Elevate(c, panel, design.Modal)
+		backdrop.Style(
+			style.Background(palScrim),
+			style.Justify(style.Start),
+			style.Padding(88, 24, 24, 24),
+			style.Enter(style.Opacity(0)),
+			style.Exit(style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: fade, Opacity: true}),
+		)
+		panel.Style(
+			style.Width(640),
+			style.MaxWidth(style.Percent(100)),
+			style.Gap(0),
+			style.Radius(design.RadiusPanel+2),
+			style.Background(palOverlay),
+			style.BorderWidth(0.5),
+			style.BorderColor(palBorderStrong),
+			style.Overflow(style.Clip),
+			style.Enter(style.Y(-8), style.Scale(0.97), style.Opacity(0)),
+			style.Exit(style.Y(-4), style.Scale(0.97), style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true, Opacity: true}),
+		).Label(T("palette.placeholder"))
+		design.Elevate(panel, design.Modal)
+
 		// The field.
-		ui.Row(c).Height(56).Padding(0, 16, 0, 18).Gap(12).AlignItems(ui.Center).Children(func() {
-			kit.Glyph(c, icons.Search, 18, p.TextTertiary)
-			in := ui.TextInputBase(c.Key("q"), &ps.query).Grow(1).MinWidth(0).FocusRing(false).FontSize(design.FontTitle3).
-				Placeholder(T("palette.placeholder")).PlaceholderColor(p.TextTertiary).TextColor(p.Text).Label(T("palette.placeholder")).AutoFocus()
-			in.OnTextKey(func(k ui.TextKey) bool {
+		ui.Row().Style(style.Height(56), style.Padding(0, 16, 0, 18), style.Gap(12), style.Align(style.Center)).Children(func() {
+			kit.Glyph(icons.Search, 18, scTextTert)
+			inp := ui.TextInputBase(querySig).Placeholder(T("palette.placeholder"))
+			inp.OnTextKey(func(k ui.TextKey) bool {
 				switch k.Key {
 				case ui.KeyDown:
 					move(1)
@@ -294,109 +338,142 @@ func (a *App) paletteView(c *ui.Context) {
 				}
 				return false
 			})
-			if in.Changed() {
+			inp.Key("q").Style(
+				style.Grow(1), style.MinWidth(0),
+				style.FontSize(design.FontTitle3),
+				style.PlaceholderColor(scTextTert), style.TextColor(ldText),
+			).FocusRing(false).Label(T("palette.placeholder")).AutoFocus().OnChange(func() {
+				ps.query = querySig.Peek()
 				ps.sel = 0
-			}
-			if ps.query != "" {
-				if kit.IconButton(c.Key("clear"), icons.Close, T("palette.clear")).Size(22, 22).Clicked() {
+				selSig.Set(0)
+			})
+			ui.Show(func() bool { return querySig.Get() != "" }, func() {
+				kit.IconButton(icons.Close, T("palette.clear")).Key("clear").Style(style.Width(22), style.Height(22)).OnClick(func() {
 					ps.query, ps.sel = "", 0
-				}
-			}
-		})
-		kit.Hairline(c)
-		// The results, in sections; they scroll past ~9 rows.
-		q := strings.TrimSpace(ps.query)
-		ui.Scroll(c).MaxHeight(420).Children(func() {
-			ui.Column(c).Padding(6, 8, 8, 8).Gap(2).Role(ui.RoleListBox).Label(T("palette.placeholder")).Children(func() {
-				if len(items) == 0 {
-					ui.Column(c).AlignItems(ui.Center).Gap(6).Padding(28, 16).Children(func() {
-						kit.Glyph(c, icons.Search, 20, p.TextTertiary)
-						ui.Text(c, T("palette.empty")).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.TextSecondary)
-						kit.Footnote(c, T("palette.empty.hint"))
-					})
-					return
-				}
-				section := ""
-				for i, it := range items {
-					i, it := i, it
-					if it.section != section {
-						section = it.section
-						top := float32(12)
-						if i == 0 {
-							top = 6
-						}
-						ui.Text(c.Key("sec-"+section), section).FontSize(design.FontCaption).FontWeight(design.WeightSemibold).
-							TextColor(p.TextTertiary).Padding(top, 10, 6, 10).Role(ui.RoleHeading)
-					}
-					on := i == ps.sel
-					row := ui.ButtonBase(c.Key(it.key)).Label(it.title).Row().Justify(ui.Start).Height(44).PaddingX(10).Gap(12).
-						AlignItems(ui.Center).Radius(design.RadiusCard - 2).Cursor(ui.CursorPointer).Role(ui.RoleOption).Selected(on).
-						FocusRing(false).Description(it.sub)
-					if on {
-						row.Background(p.Selected)
-						if ps.moved {
-							row.ScrollIntoView()
-						}
-					}
-					if row.Hovered() && !ps.moved {
-						ps.sel = i
-					}
-					row.Children(func() {
-						if it.glyph != nil {
-							fg, bg := p.TextSecondary, p.Fill
-							if on {
-								fg, bg = p.Text, p.Raised
-							}
-							ui.Row(c).Size(28, 28).Center().Radius(8).Background(bg).Shrink(0).Children(func() {
-								kit.Glyph(c, it.glyph, 15, fg)
-							})
-						} else {
-							ui.Box(c).Size(28, 28).Shrink(0).Children(func() {
-								kit.AppIconOpts(c, it.icon, it.name, 28, kit.IconOpts{})
-							})
-						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(0).Children(func() {
-							paletteTitle(c, it.title, q)
-							if it.sub != "" {
-								col := p.TextTertiary
-								if it.subTone != kit.ToneNeutral && it.subTone != kit.ToneSuccess {
-									col, _ = kit.ToneColors(p, it.subTone)
-								}
-								ui.Text(c, it.sub).FontSize(design.FontCaption).TextColor(col).SingleLine()
-							}
-						})
-						switch {
-						case on:
-							selHint(c, it.runLabel)
-						case it.hotkey != "":
-							kit.Kbd(c, it.hotkey)
-						}
-					})
-					if row.Clicked() {
-						run(i, false)
-					}
-				}
+					querySig.Set("")
+					selSig.Set(0)
+				})
 			})
 		})
-		ps.moved = false
+		kit.Hairline()
+		// The results, in sections; they scroll past ~9 rows.
+		ui.ScrollView().Style(style.MaxHeight(420)).Children(func() {
+			ui.Column().Style(style.Padding(6, 8, 8, 8), style.Gap(2)).Role(ui.RoleListBox).Label(T("palette.placeholder")).Children(func() {
+				ui.Dynamic(func() {
+					a.rev.Get()
+					qRaw := querySig.Get()
+					ps.query = qRaw
+					sel := selSig.Get()
+					items := a.paletteItems()
+					if sel >= len(items) {
+						sel = max(0, len(items)-1)
+						ps.sel = sel
+					}
+					q := strings.TrimSpace(qRaw)
+					if len(items) == 0 {
+						ui.Column().Style(style.Align(style.Center), style.Gap(6), style.Padding(28, 16)).Children(func() {
+							kit.Glyph(icons.Search, 20, scTextTert)
+							ui.Text(T("palette.empty")).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldTextSec))
+							kit.Footnote(T("palette.empty.hint"))
+						})
+						return
+					}
+					section := ""
+					for i, it := range items {
+						i, it := i, it
+						if it.section != section {
+							section = it.section
+							top := float32(12)
+							if i == 0 {
+								top = 6
+							}
+							ui.Text(section).Key("sec-"+section).Style(style.FontSize(design.FontCaption), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(scTextTert), style.Padding(top, 10, 6, 10)).Role(ui.RoleHeading)
+						}
+						on := i == sel
+						attrs := []style.Attr{
+							style.Direction(style.Horizontal), style.Justify(style.Start),
+							style.Height(44), style.Padding(0, 10, 0, 10), style.Gap(12),
+							style.Align(style.Center), style.Radius(design.RadiusCard - 2),
+							style.Cursor(style.CursorPointer),
+						}
+						if on {
+							attrs = append(attrs, style.Background(palSelected))
+						}
+						row := ui.ButtonBase().Key(it.key).Label(it.title).Style(attrs...).Role(ui.RoleOption).Selected(on).
+							FocusRing(false).Description(it.sub)
+						if on && ps.moved {
+							row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+						row.OnHover(func(in bool) {
+							if in && !ps.moved && ps.sel != i {
+								ps.sel = i
+								selSig.Set(i)
+							}
+						})
+						row.Children(func() {
+							if it.glyph != nil {
+								fg, bg := ldTextSec, scFill
+								if on {
+									fg, bg = ldText, palRaised
+								}
+								ui.Row().Style(style.Width(28), style.Height(28), style.Align(style.Center), style.Justify(style.Center), style.Radius(8), style.Background(bg), style.NoShrink(true)).Children(func() {
+									kit.Glyph(it.glyph, 15, fg)
+								})
+							} else {
+								ui.Box().Style(style.Width(28), style.Height(28), style.NoShrink(true)).Children(func() {
+									kit.AppIconOpts(it.icon, it.name, 28, kit.IconOpts{})
+								})
+							}
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(0)).Children(func() {
+								paletteTitle(it.title, q)
+								if it.sub != "" {
+									col := scTextTert
+									if it.subTone != kit.ToneNeutral && it.subTone != kit.ToneSuccess {
+										lfg, _ := kit.ToneColors(&design.Light, it.subTone)
+										dfg, _ := kit.ToneColors(&design.Dark, it.subTone)
+										col = style.LightDark(lfg, dfg)
+									}
+									ui.Text(it.sub).Style(style.FontSize(design.FontCaption), style.TextColor(col), style.SingleLine(true))
+								}
+							})
+							switch {
+							case on:
+								selHint(it.runLabel)
+							case it.hotkey != "":
+								kit.Kbd(it.hotkey)
+							}
+						})
+						row.OnClick(func() {
+							run(i, false)
+						})
+					}
+					ps.moved = false
+				})
+			})
+		})
 		// What the keys do to the row chosen.
-		ui.Row(c).Height(36).Padding(0, 14).Gap(16).AlignItems(ui.Center).Background(p.Sunken).Children(func() {
+		ui.Row().Style(style.Height(36), style.Padding(0, 14), style.Gap(16), style.Align(style.Center), style.Background(palSunken)).Children(func() {
 			hint := func(keys, label string) {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, keys).FontSize(design.FontCaption).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary).
-						Padding(1, 6).Radius(5).Background(p.Fill)
-					kit.Footnote(c, label)
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Text(keys).Style(style.FontSize(design.FontCaption), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldTextSec), style.Padding(1, 6), style.Radius(5), style.Background(scFill))
+					kit.Footnote(label)
 				})
 			}
 			hint("↑↓", T("palette.hint.move"))
-			if ps.sel < len(items) {
-				it := items[ps.sel]
-				hint("↩", it.runLabel)
-				if it.alt != nil {
-					hint(cmdEnter(), it.altLabel)
+			ui.Dynamic(func() {
+				a.rev.Get()
+				ps.query = querySig.Get()
+				sel := selSig.Get()
+				items := a.paletteItems()
+				if sel >= 0 && sel < len(items) {
+					it := items[sel]
+					hint("↩", it.runLabel)
+					if it.alt != nil {
+						hint(cmdEnter(), it.altLabel)
+					}
 				}
-			}
-			ui.Spacer(c)
+			})
+			ui.Spacer()
 			hint("esc", T("launcher.close"))
 		})
 	})
@@ -404,22 +481,22 @@ func (a *App) paletteView(c *ui.Context) {
 
 // paletteTitle is a result's title with the part the query matched in
 // the accent.
-func paletteTitle(c *ui.Context, title, q string) {
-	p := design.Of(c)
-	base := ui.Span{Size: design.FontBody, Weight: design.WeightMedium, Color: p.Text}
+func paletteTitle(title, q string) {
+	baseStyle := style.Of(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldText))
 	i := -1
 	if q != "" && len(strings.ToLower(title)) == len(title) {
 		i = strings.Index(strings.ToLower(title), strings.ToLower(q))
 	}
 	if i < 0 {
-		ui.Text(c, title).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine()
+		ui.Text(title).Style(baseStyle, style.SingleLine(true))
 		return
 	}
-	hit := base
-	hit.Text, hit.Weight, hit.Color = title[i:i+len(q)], design.WeightBold, p.AccentText
-	before, after := base, base
-	before.Text, after.Text = title[:i], title[i+len(q):]
-	ui.RichText(c, before, hit, after).SingleLine()
+	hitStyle := style.Of(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(palAccentText))
+	ui.Spans([]ui.Span{
+		{Text: title[:i], Style: baseStyle},
+		{Text: title[i : i+len(q)], Style: hitStyle},
+		{Text: title[i+len(q):], Style: baseStyle},
+	}).Style(style.SingleLine(true))
 }
 
 func (a *App) togglePalette() {
@@ -428,18 +505,14 @@ func (a *App) togglePalette() {
 	if ps.open {
 		ps.query, ps.sel = "", 0
 	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 // selHint is what Enter does to the chosen row, quietly at its right:
 // the word, then a ↩ key chip.
-func selHint(c *ui.Context, label string) {
-	p := design.Of(c)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine()
-		ui.Text(c, "↩").FontSize(design.FontCaption).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary).
-			Padding(1, 6).Radius(5).Background(p.Fill).Border(0.5, p.Border).AccessHidden(true)
+func selHint(label string) {
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(label).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.SingleLine(true))
+		ui.Text("↩").Style(style.FontSize(design.FontCaption), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldTextSec), style.Padding(1, 6), style.Radius(5), style.Background(scFill), style.BorderWidth(0.5), style.BorderColor(scBorder)).AccessHidden(true)
 	})
 }

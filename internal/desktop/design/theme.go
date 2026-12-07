@@ -3,6 +3,7 @@ package design
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,7 +32,7 @@ func (p *Palette) theme() *ui.Theme {
 		Warning:         p.Warning,
 		Success:         p.Success,
 		Selection:       p.Accent.Alpha(0.24),
-		Focus:           ui.Transparent, // no rings: kit.FocusMark shows keyboard focus
+		Focus:           s.Transparent, // no rings: kit.FocusMark shows keyboard focus
 		FocusRingWidth:  2,
 		FocusRingOffset: 2,
 		Inverse:         p.Text,
@@ -47,28 +48,31 @@ func (p *Palette) theme() *ui.Theme {
 	}
 }
 
-// Apply installs mypack's theme for the current appearance. Call it first
-// in every view. mypack keeps its own brand accent on every platform.
-func Apply(c *ui.Context) {
+// Apply installs mypack's light and dark themes so the window follows the
+// system appearance automatically. Call it once when the view mounts.
+func Apply() {
+	c := ui.Current()
+	c.SetThemes(lightTheme, darkTheme)
 	if c.Theme().Dark {
 		current = &Dark
-		c.SetTheme(darkTheme)
 	} else {
 		current = &Light
-		c.SetTheme(lightTheme)
 	}
 }
 
 // Of returns the semantic palette for the current appearance.
-func Of(c *ui.Context) *Palette {
-	if current.Dark != c.Theme().Dark {
-		Apply(c)
+func Of() *Palette {
+	c := ui.Current()
+	if c.Theme().Dark {
+		current = &Dark
+		return &Dark
 	}
-	return current
+	current = &Light
+	return &Light
 }
 
 // Fade returns col with its alpha multiplied by k.
-func Fade(col ui.Color, k float32) ui.Color { return col.Alpha(float32(col.A) / 255 * k) }
+func Fade(col s.Color, k float32) s.Color { return col.Alpha(float32(col.A) / 255 * k) }
 
 // ---- Motion tokens ----------------------------------------------------------------
 
@@ -127,17 +131,22 @@ func Tween(d time.Duration, ease ui.Easing) ui.Animation {
 
 // Dur returns d at the current speed, or 0 when the user asked for
 // reduced motion.
-func Dur(c *ui.Context, d time.Duration) time.Duration {
+func Dur(d time.Duration) time.Duration {
+	c := ui.Current()
 	if c.Preferences().ReduceMotion {
 		return 0
 	}
 	return Scaled(d)
 }
 
-// Transition is the standard color/shadow transition for interactive
+// Transition is the standard color/shadow transition attribute for interactive
 // surfaces.
-func Transition(c *ui.Context) ui.ElementTransition {
-	return ui.ElementTransition{Duration: Dur(c, MotionFast), Ease: EaseStd, Colors: true, Shadows: true}
+func Transition() s.Attr {
+	return ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: Dur(MotionFast), Ease: EaseStd},
+		Colors:    true,
+		Shadow:    true,
+	})
 }
 
 // ---- Elevation ------------------------------------------------------------------
@@ -152,21 +161,25 @@ const (
 	Modal              // sheets
 )
 
+var floatingShadow = s.Shadow(s.BoxShadow{
+	X: 0, Y: 12, Blur: 32, Spread: -6,
+	Color: s.LightDark(Fade(Light.ShadowDeep, 0.6), Fade(Dark.ShadowDeep, 0.6)),
+})
+
 // Elevate gives e layered shadows (a tight contact shadow plus a soft
 // ambient one) and, on raised surfaces, the 1 px inner top highlight that
 // makes them read as physical.
-func Elevate(c *ui.Context, e ui.Element, level Elevation) ui.Element {
-	p := Of(c)
+func Elevate(e ui.Element, level Elevation) ui.Element {
 	switch level {
 	case Floating, Modal:
 		// The one ambient level, for what floats over the window.
-		e.Shadow(0, 12, 32, -6, Fade(p.ShadowDeep, 0.6))
+		e.Style(floatingShadow)
 	}
 	return e
 }
 
 // BrandFill fills e with the logo's gradient around base (the accent, or a
 // hover/pressed shade of it): a subtle top-light → deep sweep, as the icon.
-func BrandFill(e ui.Element, base ui.Color) ui.Element {
-	return e.Background(base) // flat: the logo's gradient stays in the logo
+func BrandFill(e ui.Element, base s.Color) ui.Element {
+	return e.Style(s.Background(base)) // flat: the logo's gradient stays in the logo
 }

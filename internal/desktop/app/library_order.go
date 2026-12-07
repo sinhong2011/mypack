@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -183,14 +184,14 @@ func (n *libNav) step(id string, dx, dy int) string {
 	return ""
 }
 
-// handle is the focus handle of the tile or row of id.
-func (l *libState) handle(id string) *ui.Handle {
+// handle is the focus element of the tile or row of id.
+func (l *libState) handle(id string) *ui.Element {
 	if l.handles == nil {
-		l.handles = map[string]*ui.Handle{}
+		l.handles = map[string]*ui.Element{}
 	}
 	h := l.handles[id]
 	if h == nil {
-		h = &ui.Handle{}
+		h = &ui.Element{}
 		l.handles[id] = h
 	}
 	return h
@@ -199,19 +200,18 @@ func (l *libState) handle(id string) *ui.Handle {
 // arrows moves the focus from the tile or row b of id when an arrow is
 // pressed on it (in the list only Up and Down).
 func (l *libState) arrows(b ui.Element, id string, grid bool) {
-	to := ""
-	switch {
-	case b.Shortcut(0, ui.KeyDown):
-		to = l.nav.step(id, 0, 1)
-	case b.Shortcut(0, ui.KeyUp):
-		to = l.nav.step(id, 0, -1)
-	case grid && b.Shortcut(0, ui.KeyRight):
-		to = l.nav.step(id, 1, 0)
-	case grid && b.Shortcut(0, ui.KeyLeft):
-		to = l.nav.step(id, -1, 0)
+	move := func(dx, dy int) {
+		if to := l.nav.step(id, dx, dy); to != "" {
+			if h := l.handle(to); h.Valid() {
+				h.Focus()
+			}
+		}
 	}
-	if to != "" {
-		l.handle(to).Focus()
+	b.OnShortcut(0, ui.KeyDown, func() { move(0, 1) })
+	b.OnShortcut(0, ui.KeyUp, func() { move(0, -1) })
+	if grid {
+		b.OnShortcut(0, ui.KeyRight, func() { move(1, 0) })
+		b.OnShortcut(0, ui.KeyLeft, func() { move(-1, 0) })
 	}
 }
 
@@ -220,74 +220,91 @@ func (l *libState) arrows(b ui.Element, id string, grid bool) {
 func (l *libState) focusFirst() {
 	for _, sec := range l.nav.secs {
 		if len(sec) > 0 {
-			l.handle(sec[0]).Focus()
+			if h := l.handle(sec[0]); h.Valid() {
+				h.Focus()
+			}
 			return
 		}
 	}
 }
 
 // sortMenu is the toolbar's Sort By menu.
-func (a *App) sortMenu(c *ui.Context) {
+func (a *App) sortMenu() {
 	cur := a.lib.sort
-	b := kit.ToolbarIcon(c.Key("sort"), icons.Sort, T("library.sort.label")).Tooltip(T("library.sort.label"))
+	b := kit.ToolbarIcon(icons.Sort, T("library.sort.label")).Key("sort").Tooltip(T("library.sort.label"))
 	b.Menu(func(m *ui.Menu) {
 		for _, o := range []struct {
 			s     libSort
 			label string
 		}{{sortName, T("library.sort.name")}, {sortModified, T("library.sort.modified")}, {sortStatus, T("library.sort.status")}} {
-			if m.Item(o.label).Radio(cur == o.s).Chosen() && cur != o.s {
-				a.lib.sort = o.s
-				a.ui.LibrarySort = string(o.s)
-				a.ui.save()
-			}
+			o := o
+			m.Item(o.label).Radio(cur == o.s).OnClick(func() {
+				if cur != o.s {
+					a.lib.sort = o.s
+					a.ui.LibrarySort = string(o.s)
+					a.ui.save()
+					a.bump()
+				}
+			})
 		}
 	})
 }
 
 // filterChips are the All · Updates · Needs Attention · Not Installed
 // chips over the shelves; a chip with nothing in it is left out.
-func (a *App) filterChips(c *ui.Context, n [4]int) {
+func (a *App) filterChips(n [4]int) {
 	labels := [4]string{T("library.filter.all"), T("library.filter.updates"), T("library.filter.attention"), T("library.tab.projects")}
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Role(ui.RoleRadioGroup).Label(T("library.filter.label")).FocusGroup(ui.Horizontal).
+	ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Role(ui.RoleRadioGroup).Label(T("library.filter.label")).FocusGroup(ui.Horizontal).
 		Children(func() {
 			for f := filterAll; f <= filterDrafts; f++ {
 				if f != filterAll && n[f] == 0 {
 					continue
 				}
-				if filterChip(c.Key(int(f)), labels[f], n[f], a.lib.filter == f) {
+				f := f
+				filterChip(labels[f], n[f], a.lib.filter == f, func() {
 					a.lib.filter = f
-				}
+					a.bump()
+				}).Key(int(f))
 			}
 		})
 }
 
-func filterChip(c *ui.Context, label string, count int, on bool) bool {
-	p := design.Of(c)
+func filterChip(label string, count int, on bool, onClick func()) ui.Element {
+	p := design.Of()
 	const h float32 = 26
-	b := ui.ButtonBase(c).Label(label).Row().Height(h).PaddingX(11).Gap(6).AlignItems(ui.Center).Radius(h / 2).
-		Cursor(ui.CursorPointer).Role(ui.RoleRadio).Checked(on).FocusRing(false).Transition(design.Transition(c))
+	bg := p.Fill
 	fg, sub := p.TextSecondary, p.TextTertiary
-	switch {
-	case on:
-		b.Background(p.AccentSoft)
+	if on {
+		bg = p.AccentSoft
 		fg, sub = p.AccentText, p.AccentText
-	case b.Hovered() || b.FocusVisible():
-		b.Background(p.Hover)
-		fg = p.Text
-	default:
-		b.Background(p.Fill)
 	}
-	kit.Press(b, false, b.Pressed(), 0)
+	attrs := []style.Attr{
+		style.Direction(style.Horizontal), style.Height(h), style.Padding(0, 11, 0, 11),
+		style.Gap(6), style.Align(style.Center), style.Radius(h / 2), style.Cursor(style.CursorPointer),
+		style.Background(bg),
+		design.Transition(),
+	}
+	if !on {
+		attrs = append(attrs,
+			style.Hover(style.Background(p.Hover)),
+			style.FocusVisible(style.Background(p.Hover)),
+		)
+	}
+	b := ui.ButtonBase().Label(label).Style(attrs...).Role(ui.RoleRadio).Checked(on).FocusRing(false)
+	kit.Press(b, 0)
 	b.Children(func() {
-		kit.FocusMark(c, b.FocusVisible(), 8)
+		kit.FocusMark(b, 8)
 		w := design.WeightMedium
 		if on {
 			w = design.WeightSemibold
 		}
-		ui.Text(c, label).FontSize(design.FontSmall).FontWeight(w).TextColor(fg).SingleLine()
-		ui.Text(c, countLabel(count)).FontSize(design.FontSmall).TextColor(sub).SingleLine().FontFeatures("tnum")
+		ui.Text(label).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(w)), style.TextColor(fg), style.SingleLine(true))
+		ui.Text(countLabel(count)).Style(style.FontSize(design.FontSmall), style.TextColor(sub), style.SingleLine(true), style.FontFeatures("tnum"))
 	})
-	return b.Clicked() && !on
+	if !on && onClick != nil {
+		b.OnClick(onClick)
+	}
+	return b
 }
 
 // updatable is the managed apps with an update and no build running.
@@ -309,30 +326,31 @@ func (a *App) updatable() []domain.Installation {
 
 // updatesBanner is the slim bar over My Apps that tells of updates, with
 // Review and Update All.
-func (a *App) updatesBanner(c *ui.Context, ups []domain.Installation) {
-	p := design.Of(c)
+func (a *App) updatesBanner(ups []domain.Installation) {
+	p := design.Of()
 	l := &a.lib
-	kit.Arrive(ui.Row(c.Key("updates")).Padding(10, 10, 10, 14).Gap(10).AlignItems(ui.Center).Radius(design.RadiusPanel).
-		Background(p.AccentSoft).Role(ui.RoleStatus)).Children(func() {
-		kit.Glyph(c, icons.Update, 16, p.AccentText)
-		ui.Text(c, T("library.updates.banner", "count", len(ups))).FontSize(design.FontBody).FontWeight(design.WeightMedium).
-			TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+	kit.Arrive(ui.Row().Key("updates").Style(style.Padding(10, 10, 10, 14), style.Gap(10), style.Align(style.Center), style.Radius(design.RadiusPanel), style.Background(p.AccentSoft)).Role(ui.RoleStatus)).Children(func() {
+		kit.Glyph(icons.Update, 16, p.AccentText)
+		ui.Text(T("library.updates.banner", "count", len(ups))).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 		if len(ups) == 1 || l.filter != filterUpdates {
-			if kit.Button(c.Key("review"), T("library.updates.review"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM}).Clicked() {
+			kit.Button(T("library.updates.review"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM}).Key("review").OnClick(func() {
 				if len(ups) == 1 {
 					a.dlg.openUpdate(&ups[0])
 				} else {
 					l.filter = filterUpdates
 				}
-			}
+				a.bump()
+			})
 		}
 		label := T("library.updates.all")
 		if len(ups) == 1 {
 			label = T("action.update")
 		}
-		if kit.Button(c.Key("all"), label, kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM, Loading: l.updating}).Clicked() && !l.updating {
-			a.updateAll(ups)
-		}
+		kit.Button(label, kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM, Loading: l.updating}).Key("all").OnClick(func() {
+			if !l.updating {
+				a.updateAll(ups)
+			}
+		})
 	})
 }
 
@@ -340,6 +358,7 @@ func (a *App) updatesBanner(c *ui.Context, ups []domain.Installation) {
 func (a *App) updateAll(ups []domain.Installation) {
 	l := &a.lib
 	l.updating = true
+	a.bump()
 	type pending struct{ id, pid string }
 	var todo []pending
 	for _, in := range ups {
@@ -367,5 +386,6 @@ func (a *App) updateAll(ups []domain.Installation) {
 			a.toast(T("library.updates.started", "count", started), "", 1)
 		}
 		a.toastErr(err)
+		a.bump()
 	})
 }

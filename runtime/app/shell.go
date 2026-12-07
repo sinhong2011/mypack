@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -67,6 +68,11 @@ func (a *App) openStripWindow(o mygo.WindowOptions, url string) (*mygo.Window, *
 	return w, p
 }
 
+type shellTint struct {
+	color style.Color
+	have  bool
+}
+
 // shell is the native layout of one window.
 type shell struct {
 	a    *App
@@ -74,19 +80,18 @@ type shell struct {
 	view atomic.Pointer[mygo.WebView]
 	page atomic.Pointer[mygo.Page]
 
-	// main-thread state (touched by the view and by win.Update)
-	tint  ui.Color
-	have  bool
-	inset float32 // the web view's top inset last set (glass)
+	// main-thread reactive state (touched by the view and by win.Update)
+	viewSig    *ui.Signal[*mygo.WebView]
+	glSig      *ui.Signal[*glance]
+	tint       *ui.Signal[shellTint]
+	fullscreen *ui.Signal[bool]
+	cover      *ui.Signal[*mygo.WebView]
+	inset      float32 // the web view's top inset last set (glass)
 
-	fullscreen atomic.Bool
-	focused    atomic.Bool
+	focused atomic.Bool
 
-	// gl is the window's glance (window.glance), or nil; cover is an
-	// expanded glance shown over the page until the page has loaded its
-	// URL (main thread).
-	gl    *glance
-	cover *mygo.WebView
+	// gl is the window's glance (window.glance), or nil (main thread).
+	gl *glance
 
 	mu       sync.Mutex
 	lastRGB  string
@@ -96,39 +101,51 @@ type shell struct {
 }
 
 func (a *App) newShell() *shell {
-	s := &shell{a: a, stop: make(chan struct{}), kick: make(chan struct{}, 1)}
-	s.focused.Store(true)
+	var initTint shellTint
 	// Best first guess: the configured background, the last tint, else the
 	// system background (set in the view).
 	if bg := strings.TrimSpace(a.cfg.Window.Background); strings.HasPrefix(bg, "#") {
-		s.tint, s.have = ui.Hex(bg), true
+		initTint = shellTint{color: style.Hex(bg), have: true}
 	}
-	if t := a.state.Get().Tint; t != "" {
-		if c, ok := parseRGB(t); ok {
-			s.tint, s.have = c, true
+	if a.state != nil {
+		if t := a.state.Get().Tint; t != "" {
+			if c, ok := parseRGB(t); ok {
+				initTint = shellTint{color: c, have: true}
+			}
 		}
 	}
+	s := &shell{
+		a:          a,
+		viewSig:    ui.NewSignal[*mygo.WebView](nil),
+		glSig:      ui.NewSignal[*glance](nil),
+		tint:       ui.NewSignal(initTint),
+		fullscreen: ui.NewSignal(false),
+		cover:      ui.NewSignal[*mygo.WebView](nil),
+		stop:       make(chan struct{}),
+		kick:       make(chan struct{}, 1),
+	}
+	s.focused.Store(true)
 	return s
 }
 
-func parseRGB(v string) (ui.Color, bool) {
+func parseRGB(v string) (style.Color, bool) {
 	parts := strings.Split(strings.TrimSpace(v), ",")
 	if len(parts) != 3 {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	var c [3]uint8
 	for i, p := range parts {
 		n, err := strconv.Atoi(strings.TrimSpace(p))
 		if err != nil || n < 0 || n > 255 {
-			return ui.Color{}, false
+			return style.Color{}, false
 		}
 		c[i] = uint8(n)
 	}
-	return ui.RGB(c[0], c[1], c[2]), true
+	return style.RGB(c[0], c[1], c[2]), true
 }
 
 func (s *shell) height() float32 {
-	if s.fullscreen.Load() || !s.a.useStrip() {
+	if s.fullscreen.Get() || !s.a.useStrip() {
 		return 0 // traffic lights hide in full screen
 	}
 	return float32(s.a.stripHeight())
@@ -153,74 +170,132 @@ func (s *shell) setInset(top float32) {
 	setWebViewTopInset(s.win, float64(top))
 }
 
+var (
+	stripBtnLight = style.Of(
+		style.TextColor(style.RGBA(28, 28, 30, 0.88)),
+		style.Hover(style.Background(style.RGBA(0, 0, 0, 0.08)), style.TextColor(style.RGB(28, 28, 30))),
+		style.FocusVisible(style.Background(style.RGBA(0, 0, 0, 0.08)), style.TextColor(style.RGB(28, 28, 30))),
+		style.Pressed(style.Background(style.RGBA(0, 0, 0, 0.14)), style.TextColor(style.RGB(28, 28, 30))),
+	)
+	stripBtnDark = style.Of(
+		style.TextColor(style.RGBA(255, 255, 255, 0.92)),
+		style.Hover(style.Background(style.RGBA(255, 255, 255, 0.14)), style.TextColor(style.RGB(255, 255, 255))),
+		style.FocusVisible(style.Background(style.RGBA(255, 255, 255, 0.14)), style.TextColor(style.RGB(255, 255, 255))),
+		style.Pressed(style.Background(style.RGBA(255, 255, 255, 0.22)), style.TextColor(style.RGB(255, 255, 255))),
+	)
+)
+
 // view draws the strip and the web view. Main thread.
-func (s *shell) viewFn(c *ui.Context) {
-	t := c.Theme()
-	target := t.Background
-	if s.have {
-		target = s.tint
-	}
-	h := s.height()
-	if runtime.GOOS != "darwin" && s.a.useStrip() {
-		h = max(float32(c.TitleBar().Height), 32)
-		if s.fullscreen.Load() {
-			h = 0
+func (s *shell) viewFn() {
+	c := ui.Current()
+	titleBar := c.TitleBar()
+	targetColor := func() style.Color {
+		if t := s.tint.Get(); t.have {
+			return t.color
 		}
+		return style.Palette.Background
 	}
-	if s.a.glassOverPage(nativeGlassAvailable(), c.Preferences().ReduceTransparency) {
+	stripH := func() float32 {
+		if s.fullscreen.Get() || !s.a.useStrip() {
+			return 0
+		}
+		if runtime.GOOS != "darwin" {
+			return max(float32(titleBar.Get().Height), 32)
+		}
+		return float32(s.a.stripHeight())
+	}
+	glassMode := func() bool {
+		return s.a.glassOverPage(nativeGlassAvailable(), c.Preferences().ReduceTransparency)
+	}
+	stripBg := ui.AnimateColorTo(targetColor, ui.Animation{Duration: tintAnimation, Ease: ui.EaseInOut})
+	bgColor := func() style.Color {
+		if c.Preferences().ReduceMotion {
+			return targetColor()
+		}
+		return stripBg.Get()
+	}
+
+	type insetState struct {
+		top     float32
+		hasView bool
+	}
+	ui.Watch(func() insetState {
+		top := float32(0)
+		if glassMode() {
+			top = stripH()
+		}
+		return insetState{top: top, hasView: s.viewSig.Get() != nil}
+	}, func(v, _ insetState) {
+		s.setInset(v.top)
+	})
+
+	ui.Show(glassMode, func() {
 		// The page fills the window and scrolls under the strip, which the
 		// system's glass fills; the web view's inset starts the page below it.
-		s.setInset(h)
-		ui.Box(c).Fill().Children(func() {
-			s.drawPage(c, ui.Box(c.Key("page")).Fill())
-			if h > 0 {
-				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(h).AlignItems(ui.Center).Material(glass.Glass{Native: true}).DragWindow().Children(func() {
-					s.drawStripSettings(c, target, h)
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			s.drawPage(ui.Box().Key("page").Style(style.Width(style.Fill), style.Height(style.Fill)))
+			ui.Show(func() bool { return stripH() > 0 }, func() {
+				ui.Row().Style(
+					style.Position(style.Absolute),
+					style.Top(0),
+					style.Left(0),
+					style.Right(0),
+					style.Height(func() style.Length { return style.Px(stripH()) }),
+					style.Align(style.Center),
+				).Material(glass.Glass{Native: true}).DragWindow().Children(func() {
+					s.drawStripSettings(targetColor, stripH)
 				})
-			}
-			s.a.drawDownloadNotice(c)
-		})
-		return
-	}
-	s.setInset(0)
-	ui.Column(c).Fill().Gap(0).Children(func() {
-		if h > 0 {
-			strip := ui.Row(c).FillWidth().Height(h).Shrink(0).AlignItems(ui.Center)
-			col := target
-			if !c.Preferences().ReduceMotion {
-				col = strip.AnimateColor("tint", target, ui.Animation{Duration: tintAnimation, Ease: ui.EaseInOut})
-			}
-			strip.Background(col).DragWindow().Children(func() {
-				s.drawStripSettings(c, col, h)
 			})
-		}
-		s.drawPage(c, ui.Box(c.Key("page")).Grow(1).FillWidth())
-		s.a.drawDownloadNotice(c)
+			s.a.drawDownloadNotice()
+		})
+	}, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+			ui.Show(func() bool { return stripH() > 0 }, func() {
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Height(func() style.Length { return style.Px(stripH()) }),
+					style.NoShrink(true),
+					style.Align(style.Center),
+					style.Background(bgColor),
+				).DragWindow().Children(func() {
+					s.drawStripSettings(bgColor, stripH)
+				})
+			})
+			s.drawPage(ui.Box().Key("page").Style(style.Grow(1), style.Width(style.Fill)))
+			s.a.drawDownloadNotice()
+		})
 	})
 }
 
 // drawPage draws the web view in el, under the window's glance if it has
 // one. Main thread.
-func (s *shell) drawPage(c *ui.Context, el ui.Element) {
-	v := s.view.Load()
+func (s *shell) drawPage(el ui.Element) {
 	page := func() {
-		if v != nil {
-			ui.WebView(c, v).Fill()
-		}
+		ui.DynamicOn(s.viewSig.Get, func(v *mygo.WebView) {
+			if v != nil {
+				ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
+			}
+		})
 	}
-	if s.gl == nil {
-		el.Children(page)
-		return
-	}
-	s.gl.draw(c, el, func() {
-		page()
-		if s.cover != nil {
-			// An expanded glance stays over the page while the page
-			// loads its URL, so the swap does not show.
-			ui.Box(c.Key("cover")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Children(func() {
-				ui.WebView(c, s.cover).Fill()
+	el.Children(func() {
+		ui.DynamicOn(s.glSig.Get, func(gl *glance) {
+			if gl == nil {
+				page()
+				return
+			}
+			gl.draw(el, func() {
+				page()
+				ui.DynamicOn(s.cover.Get, func(cov *mygo.WebView) {
+					if cov != nil {
+						// An expanded glance stays over the page while the page
+						// loads its URL, so the swap does not show.
+						ui.Box().Key("cover").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0)).Children(func() {
+							ui.WebView(cov).Style(style.Width(style.Fill), style.Height(style.Fill))
+						})
+					}
+				})
 			})
-		}
+		})
 	})
 }
 
@@ -239,14 +314,23 @@ func (s *shell) drawPage(c *ui.Context, el ui.Element) {
 // YouTube logo, for example) because the strip is tinted to the page.
 // The gear is the same icon as the group rail. Full screen hides the
 // strip (h == 0) and the control with it.
-func (s *shell) drawStripSettings(c *ui.Context, bg ui.Color, h float32) {
+func (s *shell) drawStripSettings(bg func() style.Color, h func() float32) {
+	c := ui.Current()
 	bar := c.TitleBar()
-	ui.Box(c).Width(max(bar.Left, 8)).Shrink(0)
-	ui.Spacer(c).Grow(1)
-	if runtime.GOOS != "darwin" && h >= stripSettingsSide {
-		s.stripSettingsButton(c, bg)
+	ui.Box().Style(
+		style.Width(func() style.Length { return style.Px(max(bar.Get().Left, 8)) }),
+		style.NoShrink(true),
+	)
+	ui.Spacer().Style(style.Grow(1))
+	if runtime.GOOS != "darwin" {
+		ui.Show(func() bool { return h() >= stripSettingsSide }, func() {
+			s.stripSettingsButton(bg)
+		})
 	}
-	ui.Box(c).Width(max(bar.Right, 8)).Shrink(0)
+	ui.Box().Style(
+		style.Width(func() style.Length { return style.Px(max(bar.Get().Right, 8)) }),
+		style.NoShrink(true),
+	)
 }
 
 // stripSettingsSide is the gear's box. Visible strips are at least 32
@@ -258,42 +342,45 @@ const stripSettingsSide = 28
 // It is quiet at rest (no label, no fill) and washes on hover or
 // keyboard focus. Ink follows the strip, which is the page's color,
 // so a dark site stays readable on a light desktop and the reverse.
-func (s *shell) stripSettingsButton(c *ui.Context, bg ui.Color) {
-	rest, hot, wash, pressed := stripIconColors(bg)
-	btn := ui.ButtonBase(c.Key("settings")).Size(stripSettingsSide, stripSettingsSide).Radius(8).
-		Margin(0, 4, 0, 0).Center().
-		Label("Settings").Tooltip("Settings…").FocusRing(false).Cursor(ui.CursorPointer)
-	fg := rest
-	switch {
-	case btn.Pressed():
-		btn.Background(pressed)
-		fg = hot
-	case btn.Hovered() || btn.FocusVisible():
-		btn.Background(wash)
-		fg = hot
-	}
+func (s *shell) stripSettingsButton(bg func() style.Color) {
+	c := ui.Current()
+	btn := ui.ButtonBase().Key("settings").Style(
+		style.Width(stripSettingsSide),
+		style.Height(stripSettingsSide),
+		style.Radius(8),
+		style.Margin(0, 4, 0, 0),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorPointer),
+		style.Dynamic(func() style.Attr {
+			if stripLuma(c.Theme().Resolve(bg())) >= 0.55 {
+				return stripBtnLight
+			}
+			return stripBtnDark
+		}),
+	).Label("Settings").Tooltip("Settings…").FocusRing(false)
 	btn.Children(func() {
-		ui.Icon(c, settingsGlyph).FontSize(16).TextColor(fg)
+		ui.Icon(settingsGlyph).Style(style.FontSize(16))
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		s.a.openSettings()
-	}
+	})
 }
 
 // stripIconColors picks a caption gear for a strip tinted bg. Light
 // pages get dark ink; dark pages get light ink. The wash is a hover
 // or press scrim in the same direction.
-func stripIconColors(bg ui.Color) (rest, hot, wash, pressed ui.Color) {
+func stripIconColors(bg style.Color) (rest, hot, wash, pressed style.Color) {
 	if stripLuma(bg) >= 0.55 {
-		return ui.RGBA(28, 28, 30, 0.88), ui.RGB(28, 28, 30),
-			ui.RGBA(0, 0, 0, 0.08), ui.RGBA(0, 0, 0, 0.14)
+		return style.RGBA(28, 28, 30, 0.88), style.RGB(28, 28, 30),
+			style.RGBA(0, 0, 0, 0.08), style.RGBA(0, 0, 0, 0.14)
 	}
-	return ui.RGBA(255, 255, 255, 0.92), ui.RGB(255, 255, 255),
-		ui.RGBA(255, 255, 255, 0.14), ui.RGBA(255, 255, 255, 0.22)
+	return style.RGBA(255, 255, 255, 0.92), style.RGB(255, 255, 255),
+		style.RGBA(255, 255, 255, 0.14), style.RGBA(255, 255, 255, 0.22)
 }
 
 // stripLuma is the relative luminance of c, 0 for black and 1 for white.
-func stripLuma(c ui.Color) float64 {
+func stripLuma(c style.Color) float64 {
 	lin := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.04045 {
@@ -311,16 +398,16 @@ func (s *shell) expand(g *glance, v *mygo.WebView, url string) bool {
 	if p == nil {
 		return false
 	}
-	if s.cover != nil {
-		s.cover.Destroy()
+	if prev := s.cover.Peek(); prev != nil {
+		prev.Destroy()
 	}
-	s.cover = v
+	s.cover.Set(v)
 	var once sync.Once
 	uncover := func() {
 		once.Do(func() {
 			s.win.Update(func() {
-				if s.cover == v {
-					s.cover = nil
+				if s.cover.Peek() == v {
+					s.cover.Set(nil)
 					v.Destroy()
 					if pv := p.WebView(); pv != nil {
 						pv.Focus()
@@ -349,7 +436,10 @@ func (s *shell) expand(g *glance, v *mygo.WebView, url string) bool {
 func (s *shell) shownPage() *mygo.Page { return s.page.Load() }
 
 // pageTint is the colour sampled at the top of the page (glanceHost).
-func (s *shell) pageTint() (ui.Color, bool) { return s.tint, s.have }
+func (s *shell) pageTint() (style.Color, bool) {
+	t := s.tint.Peek()
+	return t.color, t.have
+}
 
 // topInset is the strip laid over the page, glass (glanceHost).
 func (s *shell) topInset() float32 { return s.inset }
@@ -372,13 +462,15 @@ func (s *shell) attach(url string) (*mygo.Page, error) {
 	p := v.Page()
 	s.page.Store(p)
 	s.view.Store(v)
+	s.viewSig.Set(v)
 	if a.glanceOn() {
 		s.gl = a.newGlance(s.win, s)
+		s.glSig.Set(s.gl)
 	}
 
 	w := s.win
-	w.OnEnterFullScreen(func() { s.fullscreen.Store(true); w.Invalidate() })
-	w.OnLeaveFullScreen(func() { s.fullscreen.Store(false); w.Invalidate() })
+	w.OnEnterFullScreen(func() { s.fullscreen.Set(true) })
+	w.OnLeaveFullScreen(func() { s.fullscreen.Set(false) })
 	w.OnFocus(func() { s.focused.Store(true); s.trigger() })
 	w.OnBlur(func() { s.focused.Store(false) })
 	w.OnClosed(s.close)
@@ -388,7 +480,6 @@ func (s *shell) attach(url string) (*mygo.Page, error) {
 	p.OnThemeColorChanged(func(_ color.NRGBA, _ bool) { s.burst() })
 	go s.loop()
 	s.e2eHook()
-	w.Invalidate()
 	return p, nil
 }
 
@@ -452,7 +543,7 @@ func (s *shell) sample() {
 	if !ok {
 		return
 	}
-	s.win.Update(func() { s.tint, s.have = c, true })
+	s.win.Update(func() { s.tint.Set(shellTint{color: c, have: true}) })
 	s.a.state.Update(func(st *State) { st.Tint = str })
 }
 

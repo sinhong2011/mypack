@@ -3,7 +3,10 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,27 +14,29 @@ import (
 // no UI toolkit: its sign-in prompt is a small web page (lite.go) and it
 // has no find bar (webview.findInPage selects the full runtime).
 
-func (f *credForm) view(c *ui.Context) {
-	ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
-		ui.Text(c, "Sign in to "+f.host).Bold()
+func (f *credForm) view() {
+	user := ui.NewSignal(f.user)
+	pass := ui.NewSignal(f.pass)
+	submit := func() {
+		f.submit(user.Peek(), pass.Peek())
+	}
+	ui.Shortcut(0, ui.KeyEscape, f.cancel)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(10)).Children(func() {
+		ui.Text("Sign in to " + f.host).Style(s.FontWeight(s.Bold))
 		if f.realm != "" {
-			ui.Text(c, f.realm).TextColor(c.Theme().TextMuted)
+			ui.Text(f.realm).Style(s.TextColor(s.Palette.TextMuted))
 		}
-		u := ui.TextInput(c, &f.user).Label("Username").Placeholder("Username")
-		p := ui.TextInput(c, &f.pass).Label("Password").Placeholder("Password").Password()
+		u := ui.TextInput(user).Placeholder("Username").OnSubmit(submit).Label("Username")
+		p := ui.TextInput(pass).Placeholder("Password").Password(true).OnSubmit(submit).Label("Password")
 		if f.focusPass {
 			p.AutoFocus()
 		} else {
 			u.AutoFocus()
 		}
-		ui.Spacer(c)
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() || c.Shortcut(0, ui.KeyEscape) {
-				f.cancel()
-			}
-			if ui.PrimaryButton(c, "Sign In").Clicked() || u.Submitted() || p.Submitted() {
-				f.submit(f.user, f.pass)
-			}
+		ui.Spacer()
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("Cancel").OnClick(f.cancel)
+			ui.PrimaryButton("Sign In").OnClick(submit)
 		})
 	})
 }
@@ -47,55 +52,61 @@ func openCredentialsWindow(opts mygo.WindowOptions, f *credForm) *mygo.Window {
 type findBar struct {
 	page    *mygo.Page
 	win     *mygo.Window
-	query   string
-	last    string
-	matches int
-	active  int
+	query   *ui.Signal[string]
+	matches *ui.Signal[int]
+	active  *ui.Signal[int]
 	case_   bool
 	close   func()
 }
 
 func (f *findBar) run(next, backward bool) {
-	q, mc := f.query, f.case_
+	q, mc := f.query.Peek(), f.case_
 	go func() {
 		if q == "" {
 			f.page.StopFindInPage()
-			f.win.Update(func() { f.matches, f.active = 0, 0 })
+			f.win.Update(func() {
+				f.matches.Set(0)
+				f.active.Set(0)
+			})
 			return
 		}
 		res, err := f.page.FindInPage(q, mygo.FindOptions{MatchCase: mc, Backward: backward, FindNext: next})
 		if err != nil {
 			return
 		}
-		f.win.Update(func() { f.matches, f.active = res.Matches, res.Active })
+		f.win.Update(func() {
+			f.matches.Set(res.Matches)
+			f.active.Set(res.Active)
+		})
 	}()
 }
 
-func (f *findBar) view(c *ui.Context) {
-	ui.Row(c).Fill().Padding(10).Gap(8).Children(func() {
-		in := ui.TextInput(c, &f.query).Label("Find").Placeholder("Find in page").AutoFocus().Grow(1)
-		if in.Changed() {
-			f.run(false, false)
-		}
-		if in.Submitted() {
-			f.run(true, false)
-		}
-		switch {
-		case f.query == "":
-		case f.matches == 0:
-			ui.Text(c, "No matches").TextColor(c.Theme().TextMuted)
-		default:
-			ui.Textf(c, "%d / %d", f.active, f.matches).TextColor(c.Theme().TextMuted)
-		}
-		if ui.Button(c, "Prev").Clicked() {
+func (f *findBar) view() {
+	ui.Shortcut(0, ui.KeyEscape, f.close)
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Gap(8)).Children(func() {
+		ui.TextInput(f.query).
+			Placeholder("Find in page").
+			OnSubmit(func() { f.run(true, false) }).
+			OnChange(func() { f.run(false, false) }).
+			Label("Find").
+			AutoFocus().
+			Style(s.Grow(1))
+		ui.Show(func() bool { return f.query.Get() != "" }, func() {
+			ui.Text(func() string {
+				m := f.matches.Get()
+				if m == 0 {
+					return "No matches"
+				}
+				return fmt.Sprintf("%d / %d", f.active.Get(), m)
+			}).Style(s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Button("Prev").OnClick(func() {
 			f.run(true, true)
-		}
-		if ui.Button(c, "Next").Clicked() {
+		})
+		ui.Button("Next").OnClick(func() {
 			f.run(true, false)
-		}
-		if ui.Button(c, "Done").Clicked() || c.Shortcut(0, ui.KeyEscape) {
-			f.close()
-		}
+		})
+		ui.Button("Done").OnClick(f.close)
 	})
 }
 
@@ -112,7 +123,12 @@ func (a *App) openFind(win *mygo.Window) {
 		return
 	}
 	a.mu.Unlock()
-	f := &findBar{page: p}
+	f := &findBar{
+		page:    p,
+		query:   ui.NewSignal(""),
+		matches: ui.NewSignal(0),
+		active:  ui.NewSignal(0),
+	}
 	f.close = func() {
 		p.StopFindInPage()
 		a.mu.Lock()

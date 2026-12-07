@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/appservice"
@@ -38,11 +39,15 @@ type editorState struct {
 	saveErr  string
 	conflict bool
 
-	query    string
+	query     string
+	querySig  *ui.Signal[string]
+	statusSig *ui.Signal[uint64]
+	onChange  func()
+	saveTimer *time.Timer
+
 	search   searchState // the header's search: icon → field
 	group    int
-	headers  map[string]*ui.Handle // accordion rows, for ↑/↓
-	moveDown string
+	headers  map[string]*ui.Element // accordion rows, for ↑/↓
 	newDom   string
 	newAllow string
 	newHide  string
@@ -53,12 +58,33 @@ type editorState struct {
 	inited   bool
 }
 
+func (ed *editorState) querySignal() *ui.Signal[string] {
+	if ed.querySig == nil {
+		ed.querySig = ui.NewSignal(ed.query)
+	}
+	return ed.querySig
+}
+
+func (ed *editorState) statusSignal() *ui.Signal[uint64] {
+	if ed.statusSig == nil {
+		ed.statusSig = ui.NewSignal[uint64](0)
+	}
+	return ed.statusSig
+}
+
+func (ed *editorState) bumpStatus() {
+	if ed.statusSig != nil {
+		ed.statusSig.Set(ed.statusSig.Peek() + 1)
+	}
+}
+
 func (a *App) editorFor(pr *domain.Project) *editorState {
 	ed := a.editors[pr.ID]
 	if ed == nil {
 		ed = &editorState{projectID: pr.ID, cfg: pr.Config.Clone(), rev: pr.Revision}
 		a.editors[pr.ID] = ed
 	}
+	ed.onChange = func() { a.scheduleAutosave(ed) }
 	return ed
 }
 
@@ -80,28 +106,41 @@ func (ed *editorState) changed() {
 	ed.dirty = true
 	ed.editSeq++
 	ed.lastEdit = time.Now()
+	ed.bumpStatus()
+	if ed.onChange != nil {
+		ed.onChange()
+	}
 }
 
-// autosave writes after a short pause (spec §9.5 Autosave).
-func (a *App) autosave(c *ui.Context, ed *editorState) {
+// scheduleAutosave writes after a short pause (spec §9.5 Autosave).
+func (a *App) scheduleAutosave(ed *editorState) {
 	if ed.local || !ed.dirty || ed.saving || ed.conflict {
 		return
 	}
-	wait := 700*time.Millisecond - time.Since(ed.lastEdit)
-	if wait > 0 {
-		c.After(wait)
-		return
+	if ed.saveTimer != nil {
+		ed.saveTimer.Stop()
 	}
-	a.saveEditor(ed, false, ed.rev)
+	ed.saveTimer = time.AfterFunc(700*time.Millisecond, func() {
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			if !ed.local && ed.dirty && !ed.saving && !ed.conflict {
+				a.saveEditor(ed, false, ed.rev)
+			}
+		})
+	})
 }
 
 func (a *App) saveEditor(ed *editorState, confirmIdentity bool, rev int64) {
 	if err := ed.cfg.Validate(); err != nil {
 		ed.saveErr = validationText(err)
 		ed.dirty = false
+		ed.bumpStatus()
 		return
 	}
 	ed.saving, ed.saveErr = true, ""
+	ed.bumpStatus()
 	cfg, seq := ed.cfg.Clone(), ed.editSeq
 	var out domain.Project
 	a.do(func(ctx context.Context) error {
@@ -120,12 +159,15 @@ func (a *App) saveEditor(ed *editorState, confirmIdentity bool, rev int64) {
 			}
 		case appservice.CodeRevisionConflict:
 			ed.conflict = true
+			a.bump()
 		case appservice.CodeIdentityChange:
 			a.dlg.identity = identityDialog{open: true, ed: ed, newID: cfg.App.Identifier, fromSave: true}
+			a.bump()
 		default:
 			ed.saveErr = friendly(err)
 			ed.dirty = false
 		}
+		ed.bumpStatus()
 	})
 }
 
@@ -137,45 +179,50 @@ func validationText(err error) string {
 }
 
 // saveIndicator is the quiet save-state pill under the app's name.
-func (a *App) saveIndicator(c *ui.Context, ed *editorState) ui.Element {
-	p := design.Of(c)
+func (a *App) saveIndicator(ed *editorState) ui.Element {
+	p := design.Of()
 	// Plain status text, never a filled pill: a pill reads as a button.
-	pill := ui.Row(c).Height(24).Gap(6).AlignItems(ui.Center).Role(ui.RoleStatus)
+	pill := ui.Row().Style(style.Height(24), style.Gap(6), style.Align(style.Center)).Role(ui.RoleStatus)
 	return pill.Children(func() {
-		switch {
-		case ed.saveErr != "":
-			kit.Glyph(c, icons.Warning, 13, p.Warning)
-			ui.Text(c, ed.saveErr).FontSize(design.FontSmall).TextColor(p.Warning).SingleLine().MaxWidth(360)
-		case ed.saving || ed.dirty:
-			kit.Spinner(c, 12, p.TextTertiary)
-			kit.Caption(c, T("editor.saving"))
-		case !ed.savedAt.IsZero():
-			kit.Glyph(c, icons.Check, 13, p.Success)
-			kit.Caption(c, T("editor.saved"))
-		default:
-			kit.Caption(c, T("editor.autosave"))
-		}
+		ui.Dynamic(func() {
+			ed.statusSignal().Get()
+			switch {
+			case ed.saveErr != "":
+				kit.Glyph(icons.Warning, 13, p.Warning)
+				ui.Text(ed.saveErr).Style(style.FontSize(design.FontSmall), style.TextColor(p.Warning), style.SingleLine(true), style.MaxWidth(360))
+			case ed.saving || ed.dirty:
+				kit.Spinner(12, p.TextTertiary)
+				kit.Caption(T("editor.saving"))
+			case !ed.savedAt.IsZero():
+				kit.Glyph(icons.Check, 13, p.Success)
+				kit.Caption(T("editor.saved"))
+			default:
+				kit.Caption(T("editor.autosave"))
+			}
+		})
 	})
 }
 
-func (a *App) conflictBanner(c *ui.Context, pr *domain.Project, ed *editorState) {
+func (a *App) conflictBanner(pr *domain.Project, ed *editorState) {
 	if !ed.conflict {
 		return
 	}
-	p := design.Of(c)
-	ui.Row(c).Gap(10).Padding(10, 14).Radius(design.RadiusCard - 2).Background(p.WarningSoft).AlignItems(ui.Center).Children(func() {
-		kit.Glyph(c, icons.Warning, 15, p.Warning)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, T("editor.conflict.title")).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text)
-			ui.Text(c, T("editor.conflict.body")).FontSize(design.FontSmall).TextColor(p.TextSecondary)
+	p := design.Of()
+	ui.Row().Style(style.Gap(10), style.Padding(10, 14), style.Radius(design.RadiusCard-2), style.Background(p.WarningSoft), style.Align(style.Center)).Children(func() {
+		kit.Glyph(icons.Warning, 15, p.Warning)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(T("editor.conflict.title")).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.Text))
+			ui.Text(T("editor.conflict.body")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary))
 		})
-		if kit.Button(c.Key("reload"), T("editor.conflict.reload"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+		kit.Button(T("editor.conflict.reload"), kit.ButtonOpts{Size: design.ControlSM}).Key("reload").OnClick(func() {
 			ed.conflict, ed.dirty = false, false
 			ed.cfg, ed.rev, ed.inited = pr.Config.Clone(), pr.Revision, false
 			a.reload("projects")
-		}
-		if kit.Button(c.Key("keep"), T("editor.conflict.keep"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM}).Clicked() {
+			a.bump()
+		})
+		kit.Button(T("editor.conflict.keep"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM}).Key("keep").OnClick(func() {
 			ed.conflict = false
+			a.bump()
 			id := ed.projectID
 			a.do(func(ctx context.Context) error {
 				cur, err := a.svc.GetProject(ctx, id)
@@ -184,7 +231,7 @@ func (a *App) conflictBanner(c *ui.Context, pr *domain.Project, ed *editorState)
 				}
 				return err
 			}, a.toastErr)
-		}
+		})
 	})
 }
 
@@ -224,13 +271,13 @@ func matches(q string, s setting) bool {
 // in place; several can be open, remembered per project. Search filters to
 // matching settings, opens their groups and marks the matches; clearing
 // it restores what was open.
-func (a *App) settingsEditor(c *ui.Context, ed *editorState, pr *domain.Project) {
-	p := design.Of(c)
+func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
+	p := design.Of()
 	if !ed.inited {
 		ed.inited = true
 		ed.cssBuf, ed.jsBuf = injection(ed.cfg, "css"), injection(ed.cfg, "js")
 	}
-	groups := a.settingGroups(c, ed, pr)
+	groups := a.settingGroups(ed, pr)
 	a.describeGroups(ed, groups)
 	sort.SliceStable(groups, func(i, j int) bool {
 		return slices.Index(settingOrder, groups[i].id) < slices.Index(settingOrder, groups[j].id)
@@ -244,7 +291,7 @@ func (a *App) settingsEditor(c *ui.Context, ed *editorState, pr *domain.Project)
 		a.ui.SettingsOpen = map[string]bool{}
 	}
 	if ed.headers == nil {
-		ed.headers = map[string]*ui.Handle{}
+		ed.headers = map[string]*ui.Element{}
 	}
 	q := strings.TrimSpace(ed.query)
 	// The same grouped card as the common settings above: each group is a
@@ -273,82 +320,97 @@ func (a *App) settingsEditor(c *ui.Context, ed *editorState, pr *domain.Project)
 			a.settingHits += len(sg.rows)
 		}
 	}
-	ui.Column(c).Gap(0).Children(func() {
+	ui.Column().Style(style.Gap(0)).Children(func() {
 		if len(list) > 0 {
-			kit.Follow(kit.GroupBox(c.Key("card"))).Children(func() {
-				for _, sg := range list {
-					g, rows := sg.g, sg.rows
+			kit.Follow(kit.GroupBox().Key("card")).Children(func() {
+				for idx, sg := range list {
+					idx, g, rows := idx, sg.g, sg.rows
 					open := q != "" || a.ui.SettingsOpen[key(g.id)]
 					h := ed.headers[g.id]
 					if h == nil {
-						h = &ui.Handle{}
+						h = &ui.Element{}
 						ed.headers[g.id] = h
 					}
-					kit.Follow(ui.Column(c.Key(g.id))).Children(func() {
-						hdr := ui.ButtonBase(c.Key("h")).Label(g.title).Row().Justify(ui.Start).MinHeight(design.Row+4).Padding(10, 14).Gap(12).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleDisclosure).Expanded(open).
-							FocusRing(false).Transition(design.Transition(c)).Bind(h)
-						if hdr.Hovered() || hdr.FocusVisible() {
-							hdr.Background(p.Hover)
-						}
+					kit.Follow(ui.Column().Key(g.id)).Children(func() {
+						hdr := ui.ButtonBase().Key("h").Label(g.title).Style(
+							style.Direction(style.Horizontal), style.Justify(style.Start),
+							style.MinHeight(design.Row+4), style.Padding(10, 14), style.Gap(12),
+							style.Align(style.Center), style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(p.Hover)),
+							style.FocusVisible(style.Background(p.Hover)),
+							design.Transition(),
+						).Role(ui.RoleDisclosure).Expanded(open).FocusRing(false).Ref(h)
 						hdr.Children(func() {
-							kit.FocusMark(c, hdr.FocusVisible(), 0)
-							ui.Row(c).Size(20, 20).Center().Shrink(0).Children(func() { kit.Glyph(c, g.icon, 16, p.TextSecondary) })
-							ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, g.title).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine()
+							kit.FocusMark(hdr, 0)
+							ui.Row().Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() { kit.Glyph(g.icon, 16, p.TextSecondary) })
+							ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									ui.Text(g.title).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(p.Text), style.SingleLine(true))
 									if g.modified != nil && g.modified() {
-										ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Label(T("editor.modified"))
+										ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(p.Accent)).Label(T("editor.modified"))
 									}
 								})
 								if g.summary != nil {
 									if sm := g.summary(); sm != "" {
-										ui.Text(c, sm).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine().MinWidth(0)
+										ui.Text(sm).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.SingleLine(true), style.MinWidth(0))
 									}
 								}
 							})
-							ch := kit.Glyph(c, icons.ChevronRt, 14, p.TextTertiary)
 							turn := float32(0)
 							if open {
 								turn = 90
 							}
-							ch.Rotate(ch.AnimateTo("turn", turn, design.SpringSoft))
+							kit.Glyph(icons.ChevronRt, 14, p.TextTertiary).Style(
+								style.Rotate(turn),
+								ui.Animate(&ui.Transition{Animation: design.SpringSoft, Pose: true}),
+							)
 						})
-						if hdr.Clicked() && q == "" {
-							a.ui.SettingsOpen[key(g.id)] = !a.ui.SettingsOpen[key(g.id)]
-							a.ui.save()
-						}
+						hdr.OnClick(func() {
+							if q == "" {
+								a.ui.SettingsOpen[key(g.id)] = !a.ui.SettingsOpen[key(g.id)]
+								a.ui.save()
+								a.bump()
+							}
+						})
 						// ↑/↓ move between the rows.
-						if hdr.Focused() {
-							i := slices.Index(shown, g.id)
-							if c.Shortcut(0, ui.KeyUp) && i > 0 {
-								ed.headers[shown[i-1]].Focus()
-							}
-							if c.Shortcut(0, ui.KeyDown) {
-								ed.moveDown = g.id
-							}
+						if idx > 0 {
+							prevID := shown[idx-1]
+							hdr.OnShortcut(0, ui.KeyUp, func() {
+								if ph := ed.headers[prevID]; ph != nil && ph.Valid() {
+									ph.Focus()
+								}
+							})
+						}
+						if idx+1 < len(shown) {
+							nextID := shown[idx+1]
+							hdr.OnShortcut(0, ui.KeyDown, func() {
+								if nh := ed.headers[nextID]; nh != nil && nh.Valid() {
+									nh.Focus()
+								}
+							})
 						}
 						if open {
-							kit.Reveal(ui.Column(c.Key("body")).Padding(0, 0, 4, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Divider).
-								Dividers(0.5, p.Divider)).Children(func() {
+							kit.Reveal(ui.Column().Key("body").Style(style.Padding(0, 0, 4, 0), style.BorderColor(p.Divider), style.BorderWidth(0.5, 0, 0, 0)).
+								Dividers(style.Rule{Width: 0.5, Color: p.Divider})).Children(func() {
 								for k, r := range rows {
 									r := r
-									row := ui.Column(c.Key(k))
+									row := ui.Column().Key(k)
 									row.Children(func() {
 										if r.wide {
-											kit.SettingBlock(c, r.label, r.desc, r.control)
+											kit.SettingBlock(r.label, r.desc, r.control)
 										} else {
-											kit.SettingRow(c, r.label, r.desc, r.control)
+											kit.SettingRow(r.label, r.desc, r.control)
 										}
 									})
 								}
 								if g.reset != nil && q == "" {
 									reset := g.reset
-									ui.Row(c.Key("resetrow")).Padding(6, 8).Children(func() {
-										if kit.Button(c.Key("reset"), T("editor.resetGroup"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Clicked() {
+									ui.Row().Key("resetrow").Style(style.Padding(6, 8)).Children(func() {
+										kit.Button(T("editor.resetGroup"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("reset").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
 											reset()
 											ed.changed()
-										}
+											a.bump()
+										})
 									})
 								}
 							})
@@ -357,49 +419,51 @@ func (a *App) settingsEditor(c *ui.Context, ed *editorState, pr *domain.Project)
 				}
 			})
 		}
-		// ↓ from the row before: focus the next one (it has a handle by now).
-		if ed.moveDown != "" {
-			if i := slices.Index(shown, ed.moveDown); i >= 0 && i+1 < len(shown) {
-				ed.headers[shown[i+1]].Focus()
-			}
-			ed.moveDown = ""
-		}
 		if q == "" {
 			// In a row of its own that follows the card as groups open
 			// (the button keeps its quick hover transition).
-			kit.Follow(ui.Row(c.Key("resetallrow")).Margin(10, 0, 0, 0)).Children(func() {
-				if kit.Button(c.Key("resetall"), T("editor.reset"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Clicked() {
+			kit.Follow(ui.Row().Key("resetallrow").Style(style.Margin(10, 0, 0, 0))).Children(func() {
+				kit.Button(T("editor.reset"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("resetall").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
 					a.dlg.reset = resetDialog{open: true, ed: ed}
-				}
+					a.bump()
+				})
 			})
 		}
 	})
-	a.autosave(c, ed)
 }
 
 // searchState is the Advanced Settings header's search.
 type searchState struct {
-	h ui.Handle
+	h ui.Element
 }
 
 // settingsSearch is the inspector's search, pinned at its top: it filters
 // every setting in the column, common and advanced. ⌘F focuses it; Esc
 // clears it.
-func (a *App) settingsSearch(c *ui.Context, ed *editorState) {
+func (a *App) settingsSearch(ed *editorState) {
 	s := &ed.search
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		s.h.Focus()
-	}
-	kit.SearchField(c.Key("search"), &ed.query, T("editor.search"), &s.h, 0)
-	if s.h.Focused(c) && c.Shortcut(0, ui.KeyEscape) {
-		ed.query = ""
+	qSig := ed.querySignal()
+	ui.Watch(qSig.Get, func(v, _ string) {
+		ed.query = v
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if s.h.Valid() {
+			s.h.Focus()
+		}
+	})
+	kit.SearchField(qSig, T("editor.search"), &s.h, 0).Key("search")
+	if s.h.Valid() {
+		s.h.OnShortcut(0, ui.KeyEscape, func() {
+			ed.query = ""
+			qSig.Set("")
+		})
 	}
 }
 
 // searchEmpty is the column's empty state when the search matched nothing.
-func (a *App) searchEmpty(c *ui.Context) {
+func (a *App) searchEmpty() {
 	if a.settingsQ != "" && a.settingHits == 0 {
-		kit.EmptyState(c, icons.Search, T("editor.noResults"), "", nil)
+		kit.EmptyState(icons.Search, T("editor.noResults"), "", nil)
 	}
 }
 
@@ -521,8 +585,8 @@ func setInjection(cfg *config.Config, typ, content string) {
 // runtimeVersionPicker is the Advanced Settings runtime control: every
 // published version, a Custom field for any other pin, and a note when the
 // current settings need a newer runtime than the one chosen.
-func (a *App) runtimeVersionPicker(c *ui.Context, ed *editorState) {
-	p := design.Of(c)
+func (a *App) runtimeVersionPicker(ed *editorState) {
+	p := design.Of()
 	cfg := ed.cfg
 	listed := runtimeVersionOptions(a.runtimes, cfg.Runtime.Version, config.DefaultRuntimeVersion)
 	known := make(map[string]bool, len(listed))
@@ -535,29 +599,30 @@ func (a *App) runtimeVersionPicker(c *ui.Context, ed *editorState) {
 		sel = runtimeCustomValue
 	}
 	old := sel
-	kit.PopUp(c.Key("rt"), &sel, opts, T("set.runtime")).Width(240)
-	if sel != old {
-		ed.rtCustom = sel == runtimeCustomValue
-		if !ed.rtCustom && cfg.Runtime.Version != sel {
-			cfg.Runtime.Version = sel
-			ed.changed()
+	kit.PopUp(&sel, opts, T("set.runtime")).Key("rt").Style(style.Width(240)).OnChange(func() {
+		if sel != old {
+			ed.rtCustom = sel == runtimeCustomValue
+			if !ed.rtCustom && cfg.Runtime.Version != sel {
+				cfg.Runtime.Version = sel
+				ed.changed()
+			}
+			a.bump()
 		}
-	}
+	})
 	if sel == runtimeCustomValue {
 		ver := strings.TrimSpace(cfg.Runtime.Version)
 		bad := !runtimeVerRe.MatchString(ver)
-		in := kit.TextField(c.Key("rt-custom"), &cfg.Runtime.Version, T("set.runtime"), kit.FieldOpts{
+		kit.TextField(&cfg.Runtime.Version, T("set.runtime"), kit.FieldOpts{
 			Placeholder: config.DefaultRuntimeVersion, Invalid: bad, Mono: true,
-		}).Width(240)
-		if in.Changed() {
+		}).Key("rt-custom").Style(style.Width(240)).OnChange(func() {
 			ed.changed()
-		}
+		})
 		if bad {
-			ui.Text(c, T("set.runtime.invalid")).FontSize(design.FontSmall).TextColor(p.Danger)
+			ui.Text(T("set.runtime.invalid")).Style(style.FontSize(design.FontSmall), style.TextColor(p.Danger))
 		}
 	}
 	if min := cfg.MinRuntime(); min != "" && runtimeVerRe.MatchString(strings.TrimSpace(cfg.Runtime.Version)) && !config.RuntimeAtLeast(cfg.Runtime.Version, min) {
-		ui.Text(c, T("set.runtime.min", "version", min)).FontSize(design.FontSmall).TextColor(p.Warning)
+		ui.Text(T("set.runtime.min", "version", min)).Style(style.FontSize(design.FontSmall), style.TextColor(p.Warning))
 	}
 }
 
@@ -566,36 +631,29 @@ var sizePresets = []struct {
 	w, h int
 }{{"compact", 1000, 700}, {"standard", 1200, 780}, {"large", 1440, 900}}
 
-func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) []settingGroup {
-	p := design.Of(c)
+func (a *App) settingGroups(ed *editorState, pr *domain.Project) []settingGroup {
+	c := ui.Current()
+	p := design.Of()
 	cfg := ed.cfg
-	k := func(s string) *ui.Context { return c.Key(s) }
 	sw := func(key string, v *bool, label string) {
-		old := *v
-		kit.Switch(k(key), v, label)
-		if *v != old {
+		kit.Switch(v, label).Key(key).OnChange(func() {
 			ed.changed()
-		}
+		})
 	}
 	text := func(key string, v *string, label, placeholder string, width float32) {
-		in := kit.TextField(k(key), v, label, kit.FieldOpts{Placeholder: placeholder})
-		_ = in
-		if in.Changed() {
+		kit.TextField(v, label, kit.FieldOpts{Placeholder: placeholder}).Key(key).Style(style.Width(width)).OnChange(func() {
 			ed.changed()
-		}
-		in.Width(width)
+		})
 	}
 	sel := func(key string, v *string, opts []kit.Option, label string, width float32) {
-		old := *v
-		kit.PopUp(k(key), v, opts, label).Width(width)
-		if *v != old {
+		kit.PopUp(v, opts, label).Key(key).Style(style.Width(width)).OnChange(func() {
 			ed.changed()
-		}
+		})
 	}
 	// num is a compact numeric field (no stepper buttons): typing applies
 	// as soon as the text is a whole number in range; anything else is
 	// kept as typed and marked invalid until it is fixed.
-	num := func(key string, v *int, lo, hi float64) {
+	num := func(key string, v *int, lo, hi float64, onValid ...func()) {
 		if ed.nums == nil {
 			ed.nums = map[string]string{}
 		}
@@ -604,15 +662,19 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 			buf = strconv.Itoa(*v)
 		}
 		bad := !validInt(buf, lo, hi)
-		in := kit.TextField(k(key), &buf, T("set.dimensions"), kit.FieldOpts{Invalid: bad}).Width(72)
-		ed.nums[key] = buf
-		if in.Changed() && validInt(buf, lo, hi) {
-			n, _ := strconv.Atoi(buf)
-			if n != *v {
-				*v = n
-				ed.changed()
+		kit.TextField(&buf, T("set.dimensions"), kit.FieldOpts{Invalid: bad}).Key(key).Style(style.Width(72)).OnChange(func() {
+			ed.nums[key] = buf
+			if validInt(buf, lo, hi) {
+				n, _ := strconv.Atoi(strings.TrimSpace(buf))
+				if n != *v {
+					*v = n
+					ed.changed()
+					for _, fn := range onValid {
+						fn()
+					}
+				}
 			}
-		}
+		})
 	}
 
 	// Identity & Version.
@@ -621,25 +683,26 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 		{label: T("set.title"), desc: T("set.title.desc"), control: func() { text("title", &cfg.App.Title, T("set.title"), cfg.App.Name, 240) }},
 		{label: T("set.version"), control: func() { text("version", &cfg.App.Version, T("set.version"), "1.0.0", 120) }},
 		{label: T("set.identifier"), desc: T("set.identifier.desc"), control: func() {
-			kit.Mono(c, cfg.App.Identifier).SingleLine().MaxWidth(260)
+			kit.Mono(cfg.App.Identifier).Style(style.SingleLine(true), style.MaxWidth(260))
 			if !ed.local {
-				if kit.Button(k("chid"), T("set.identifier.change"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+				kit.Button(T("set.identifier.change"), kit.ButtonOpts{Size: design.ControlSM}).Key("chid").OnClick(func() {
 					a.dlg.identity = identityDialog{open: true, ed: ed, newID: cfg.App.Identifier}
-				}
+					a.bump()
+				})
 			}
 		}},
 		{label: T("set.executable"), desc: T("set.executable.desc"), control: func() {
-			kit.Mono(c, config.ExecutableName(cfg.App.Name))
+			kit.Mono(config.ExecutableName(cfg.App.Name))
 		}},
 	}}
 
 	// Runtime & Compatibility: every published version, plus Custom to type one.
 	webview := map[string]string{"darwin": "WKWebView (WebKit)", "windows": "WebView2 (Edge)", "linux": "WebKitGTK"}[a.host.OS]
 	runtimeG := settingGroup{id: "runtime", title: T("group.runtime"), icon: icons.Runtimes, rows: []setting{
-		{label: T("set.runtime"), desc: T("set.runtime.desc"), wide: true, control: func() { a.runtimeVersionPicker(c, ed) }},
-		{label: T("set.webview"), desc: T("set.webview.desc"), control: func() { kit.Secondary(c, webview) }},
+		{label: T("set.runtime"), desc: T("set.runtime.desc"), wide: true, control: func() { a.runtimeVersionPicker(ed) }},
+		{label: T("set.webview"), desc: T("set.webview.desc"), control: func() { kit.Secondary(webview) }},
 		{label: T("set.minOS"), control: func() {
-			kit.Secondary(c, map[string]string{"darwin": "macOS 12", "windows": "Windows 10", "linux": "glibc 2.31"}[a.host.OS])
+			kit.Secondary(map[string]string{"darwin": "macOS 12", "windows": "Windows 10", "linux": "glibc 2.31"}[a.host.OS])
 		}},
 	}}
 
@@ -651,52 +714,48 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 	windowG := settingGroup{id: "window", title: T("group.window"), icon: icons.Window, rows: []setting{
 		{label: T("set.dimensions"), control: func() {
 			num("w", &cfg.Window.Width, 320, 7680)
-			kit.Caption(c, "×")
+			kit.Caption("×")
 			num("h", &cfg.Window.Height, 240, 4320)
-			kit.Caption(c, "pt")
+			kit.Caption("pt")
 		}},
 		{label: T("set.panelSize"), desc: T("set.panelSize.desc"), hidden: cfg.Window.EffectiveMode() == config.ModeWindow, control: func() {
 			pw, ph := cfg.Window.PanelSize()
-			num("pw", &pw, 240, 1600)
-			kit.Caption(c, "×")
-			num("ph", &ph, 240, 1600)
-			kit.Caption(c, "pt")
-			if dw, dh := cfg.Window.PanelSize(); pw != dw || ph != dh {
+			syncPanel := func() {
 				cfg.Window.PanelWidth, cfg.Window.PanelHeight = pw, ph
 				if pw == config.DefaultPanelWidth && ph == config.DefaultPanelHeight {
 					cfg.Window.PanelWidth, cfg.Window.PanelHeight = 0, 0 // the default is never written
 				}
 			}
+			num("pw", &pw, 240, 1600, syncPanel)
+			kit.Caption("×")
+			num("ph", &ph, 240, 1600, syncPanel)
+			kit.Caption("pt")
 		}},
 		{label: T("set.sidebarEdge"), hidden: cfg.Window.EffectiveMode() != config.ModeSidebar, control: func() {
 			v := cfg.Window.EffectiveSidebarEdge()
-			old := v
-			kit.PopUp(k("sb-edge"), &v, []kit.Option{{Value: config.EdgeLeft, Label: T("set.sidebarEdge.left")}, {Value: config.EdgeRight, Label: T("set.sidebarEdge.right")}}, T("set.sidebarEdge")).Width(100)
-			if v != old {
+			kit.PopUp(&v, []kit.Option{{Value: config.EdgeLeft, Label: T("set.sidebarEdge.left")}, {Value: config.EdgeRight, Label: T("set.sidebarEdge.right")}}, T("set.sidebarEdge")).Key("sb-edge").Style(style.Width(100)).OnChange(func() {
 				cfg.Window.SidebarEdge = v
 				if v == config.EdgeRight {
 					cfg.Window.SidebarEdge = "" // the default is never written
 				}
 				ed.changed()
-			}
+			})
 		}},
 		{label: T("set.sidebarAutoHide"), desc: T("set.sidebarAutoHide.desc"), hidden: cfg.Window.EffectiveMode() != config.ModeSidebar, control: func() {
 			sw("sb-ah", &cfg.Window.SidebarAutoHide, T("set.sidebarAutoHide"))
 		}},
 		{label: T("set.minSize"), control: func() {
 			num("mw", &cfg.Window.MinWidth, 0, 7680)
-			kit.Caption(c, "×")
+			kit.Caption("×")
 			num("mh", &cfg.Window.MinHeight, 0, 4320)
-			kit.Caption(c, "pt")
+			kit.Caption("pt")
 		}},
 		{label: T("set.zoom"), control: func() {
 			z := strconv.Itoa(cfg.Window.Zoom)
-			old := z
-			kit.PopUp(k("zoom"), &z, zoomOpts, T("set.zoom")).Width(100)
-			if z != old {
+			kit.PopUp(&z, zoomOpts, T("set.zoom")).Key("zoom").Style(style.Width(100)).OnChange(func() {
 				cfg.Window.Zoom, _ = strconv.Atoi(z)
 				ed.changed()
-			}
+			})
 		}},
 		{label: T("set.alwaysOnTop"), control: func() { sw("aot", &cfg.Window.AlwaysOnTop, T("set.alwaysOnTop")) }},
 		{label: T("set.fullscreen"), control: func() { sw("fs", &cfg.Window.Fullscreen, T("set.fullscreen")) }},
@@ -710,14 +769,13 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 		}
 	}
 	webG := settingGroup{id: "webview", title: T("group.webview"), icon: icons.Globe, rows: []setting{
-		{label: T("set.safeDomains"), desc: T("set.safeDomains.desc"), wide: true, control: func() { a.domainList(c, ed) }},
+		{label: T("set.safeDomains"), desc: T("set.safeDomains.desc"), wide: true, control: func() { a.domainList(ed) }},
 		{label: T("set.regex"), desc: T("set.regex.desc"), wide: true, control: func() {
-			in := kit.TextField(k("regex"), &cfg.WebView.Navigation.InternalURLRegex, T("set.regex"), kit.FieldOpts{Placeholder: `^https://(www\.)?example\.com/`, Invalid: regexErr != "", Mono: true})
-			if in.Changed() {
+			kit.TextField(&cfg.WebView.Navigation.InternalURLRegex, T("set.regex"), kit.FieldOpts{Placeholder: `^https://(www\.)?example\.com/`, Invalid: regexErr != "", Mono: true}).Key("regex").OnChange(func() {
 				ed.changed()
-			}
+			})
 			if regexErr != "" {
-				ui.Text(c, regexErr).FontSize(design.FontSmall).TextColor(p.Danger)
+				ui.Text(regexErr).Style(style.FontSize(design.FontSmall), style.TextColor(p.Danger))
 			}
 		}},
 		{label: T("set.popups"), control: func() {
@@ -728,22 +786,21 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 			// A preset by default; Custom shows the text field.
 			preset := cfg.WebView.EffectiveUAPreset()
 			v := preset
-			kit.PopUp(k("uap"), &v, []kit.Option{{Value: config.UAPresetSafari, Label: "Safari"}, {Value: config.UAPresetChrome, Label: "Chrome"},
+			kit.PopUp(&v, []kit.Option{{Value: config.UAPresetSafari, Label: "Safari"}, {Value: config.UAPresetChrome, Label: "Chrome"},
 				{Value: config.UAPresetEdge, Label: "Edge"}, {Value: config.UAPresetFirefox, Label: "Firefox"},
 				{Value: config.UAPresetMobileSafari, Label: T("set.userAgent.mobileSafari")}, {Value: config.UAPresetCustom, Label: T("set.userAgent.custom")}},
-				T("set.userAgent")).Width(200)
-			if v != preset {
+				T("set.userAgent")).Key("uap").Style(style.Width(200)).OnChange(func() {
 				cfg.WebView.UserAgentPreset = v
 				if v != config.UAPresetCustom {
 					cfg.WebView.UserAgent = ""
 				}
 				ed.changed()
-			}
+				a.bump()
+			})
 			if v == config.UAPresetCustom {
-				in := kit.TextField(k("ua"), &cfg.WebView.UserAgent, T("set.userAgent"), kit.FieldOpts{Placeholder: T("set.userAgent.placeholder")})
-				if in.Changed() {
+				kit.TextField(&cfg.WebView.UserAgent, T("set.userAgent"), kit.FieldOpts{Placeholder: T("set.userAgent.placeholder")}).Key("ua").OnChange(func() {
 					ed.changed()
-				}
+				})
 			}
 		}},
 		{label: T("set.restore"), desc: T("set.restore.desc"), control: func() { sw("restore", &cfg.WebView.RestoreLastURL, T("set.restore")) }},
@@ -758,62 +815,58 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 		}},
 		{label: T("set.blockTrackers"), desc: T("set.blockTrackers.desc"), control: func() {
 			on := cfg.WebView.Blocking != nil && cfg.WebView.Blocking.Trackers
-			old := on
-			kit.Switch(k("bt"), &on, T("set.blockTrackers"))
-			if on != old {
+			kit.Switch(&on, T("set.blockTrackers")).Key("bt").OnChange(func() {
 				ensureBlocking(cfg).Trackers = on
 				tidyBlocking(cfg)
 				ed.changed()
-			}
+				a.bump()
+			})
 		}},
 		{label: T("set.blockBanners"), desc: T("set.blockBanners.desc"), control: func() {
 			on := cfg.WebView.Blocking != nil && cfg.WebView.Blocking.CookieBanners
-			old := on
-			kit.Switch(k("bb"), &on, T("set.blockBanners"))
-			if on != old {
+			kit.Switch(&on, T("set.blockBanners")).Key("bb").OnChange(func() {
 				ensureBlocking(cfg).CookieBanners = on
 				tidyBlocking(cfg)
 				ed.changed()
-			}
+				a.bump()
+			})
 		}},
 		{label: T("set.blockAllow"), desc: T("set.blockAllow.desc"), wide: true, hidden: cfg.WebView.Blocking == nil || !(cfg.WebView.Blocking.Trackers || cfg.WebView.Blocking.CookieBanners), control: func() {
 			b := ensureBlocking(cfg)
-			chipList(k("allow"), &b.Allow, &ed.newAllow, T("set.blockAllow.add"), false, config.NormalizeAllowDomain, func() { tidyBlocking(cfg); ed.changed() })
+			chipList(&b.Allow, &ed.newAllow, T("set.blockAllow.add"), false, config.NormalizeAllowDomain, func() { tidyBlocking(cfg); ed.changed(); a.bump() })
 			tidyBlocking(cfg)
 		}},
 		{label: T("set.downloads"), desc: T("set.downloads.desc"), control: func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Column().Style(style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 					ph := a.settings.DownloadDir
 					if ph == "" {
 						ph = "~/Downloads"
 					}
-					in := kit.TextField(k("dl"), &cfg.Network.DownloadDirectory, T("set.downloads"), kit.FieldOpts{Placeholder: ph})
-					in.Width(200)
-					if in.Changed() {
+					kit.TextField(&cfg.Network.DownloadDirectory, T("set.downloads"), kit.FieldOpts{Placeholder: ph}).Key("dl").Style(style.Width(200)).OnChange(func() {
 						ed.changed()
-					}
-					if kit.Button(k("dlc"), T("common.choose"), kit.ButtonOpts{}).Clicked() {
+					})
+					kit.Button(T("common.choose"), kit.ButtonOpts{}).Key("dlc").OnClick(func() {
 						go func() {
 							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true, CreateDirectories: true})
 							if err == nil && len(paths) > 0 {
-								a.win.Update(func() { cfg.Network.DownloadDirectory = paths[0]; ed.changed() })
+								a.win.Update(func() { cfg.Network.DownloadDirectory = paths[0]; ed.changed(); a.bump() })
 							}
 						}()
-					}
+					})
 				})
 				resolved, ok := downloadFolderStatus(cfg.Network.DownloadDirectory)
 				switch {
 				case cfg.Network.DownloadDirectory == "":
 					if a.settings.DownloadDir != "" {
-						kit.Caption(c, T("set.downloads.rebuild", "path", shortPath(a.settings.DownloadDir)))
+						kit.Caption(T("set.downloads.rebuild", "path", shortPath(a.settings.DownloadDir)))
 					} else {
-						kit.Caption(c, T("set.downloads.system"))
+						kit.Caption(T("set.downloads.system"))
 					}
 				case !ok:
-					ui.Text(c, T("set.downloads.unusable")).FontSize(design.FontSmall).TextColor(p.Danger)
+					ui.Text(T("set.downloads.unusable")).Style(style.FontSize(design.FontSmall), style.TextColor(p.Danger))
 				default:
-					kit.Caption(c, T("set.downloads.using", "path", shortPath(resolved)))
+					kit.Caption(T("set.downloads.using", "path", shortPath(resolved)))
 				}
 			})
 		}},
@@ -822,24 +875,26 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 	// Customization.
 	custG := settingGroup{id: "custom", title: T("group.custom"), icon: icons.Code, rows: []setting{
 		{label: T("set.css"), desc: T("set.css.desc"), wide: true, control: func() {
-			in := ui.TextArea(k("css"), &ed.cssBuf).Placeholder("/* body { font-size: 15px } */").Lines(3, 10).Font(kit.MonoFont).FontSize(12).Label(T("set.css")).Radius(design.RadiusControl)
-			if in.Changed() {
+			cssSig := ui.NewSignal(ed.cssBuf)
+			ui.TextArea(cssSig).Placeholder("/* body { font-size: 15px } */").Lines(3, 10).Key("css").Style(style.Font(kit.MonoFont), style.FontSize(12), style.Radius(design.RadiusControl)).Label(T("set.css")).OnChange(func() {
+				ed.cssBuf = cssSig.Peek()
 				setInjection(cfg, "css", ed.cssBuf)
 				ed.changed()
-			}
+			})
 		}},
 		{label: T("set.hide"), desc: T("set.hide.desc"), wide: true, control: func() {
 			b := ensureBlocking(cfg)
-			chipList(k("hide"), &b.Hide, &ed.newHide, T("set.hide.add"), true, cssSelector, func() { tidyBlocking(cfg); ed.changed() })
+			chipList(&b.Hide, &ed.newHide, T("set.hide.add"), true, cssSelector, func() { tidyBlocking(cfg); ed.changed(); a.bump() })
 			tidyBlocking(cfg)
 		}},
 		{label: T("set.js"), desc: T("set.js.desc"), wide: true, control: func() {
-			ui.Text(c, T("set.js.risk")).FontSize(design.FontCaption).TextColor(p.TextTertiary)
-			in := ui.TextArea(k("js"), &ed.jsBuf).Placeholder("// document.title = 'Hello'").Lines(3, 10).Font(kit.MonoFont).FontSize(12).Label(T("set.js")).Radius(design.RadiusControl)
-			if in.Changed() {
+			ui.Text(T("set.js.risk")).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextTertiary))
+			jsSig := ui.NewSignal(ed.jsBuf)
+			ui.TextArea(jsSig).Placeholder("// document.title = 'Hello'").Lines(3, 10).Key("js").Style(style.Font(kit.MonoFont), style.FontSize(12), style.Radius(design.RadiusControl)).Label(T("set.js")).OnChange(func() {
+				ed.jsBuf = jsSig.Peek()
 				setInjection(cfg, "js", ed.jsBuf)
 				ed.changed()
-			}
+			})
 		}},
 	}}
 
@@ -849,18 +904,14 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 			if !cfg.Native.Tray {
 				cfg.Native.StartToTray = false
 			}
-			old := cfg.Native.StartToTray
-			kit.Switch(k("st"), &cfg.Native.StartToTray, T("set.startTray")).Disabled(!cfg.Native.Tray)
-			if old != cfg.Native.StartToTray {
+			kit.Switch(&cfg.Native.StartToTray, T("set.startTray")).Key("st").Disabled(!cfg.Native.Tray).OnChange(func() {
 				ed.changed()
-			}
+			})
 		}},
 		{label: T("set.shortcut"), desc: T("set.shortcut.desc"), control: func() { text("gs", &cfg.Native.GlobalShortcut, T("set.shortcut"), "CmdOrCtrl+Shift+Space", 200) }},
 		{label: T("set.linkRouting"), desc: T("set.linkRouting.desc"), control: func() {
 			on := cfg.Native.LinkRoutingEnabled()
-			old := on
-			kit.Switch(k("lr"), &on, T("set.linkRouting"))
-			if on != old {
+			kit.Switch(&on, T("set.linkRouting")).Key("lr").OnChange(func() {
 				if on {
 					cfg.Native.LinkRouting = nil
 				} else {
@@ -868,7 +919,7 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 					cfg.Native.LinkRouting = &off
 				}
 				ed.changed()
-			}
+			})
 		}},
 		{label: T("set.camera"), desc: T("set.camera.desc"), control: func() { sw("cam", &cfg.Native.Camera, T("set.camera")) }},
 		{label: T("set.mic"), desc: T("set.mic.desc"), control: func() { sw("mic", &cfg.Native.Microphone, T("set.mic")) }},
@@ -878,8 +929,8 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 	// Packaging.
 	packG := settingGroup{id: "packaging", title: T("group.packaging"), icon: icons.Package, rows: []setting{
 		// Create picks platforms under Build for, which wins at build time.
-		{label: T("set.targets"), desc: T("set.targets.desc"), wide: true, hidden: ed.local, control: func() { a.targetEditor(c, ed) }},
-		{label: T("set.output"), desc: T("set.output.desc"), control: func() { kit.Mono(c, shortPath(a.settings.OutputDir)) }},
+		{label: T("set.targets"), desc: T("set.targets.desc"), wide: true, hidden: ed.local, control: func() { a.targetEditor(ed) }},
+		{label: T("set.output"), desc: T("set.output.desc"), control: func() { kit.Mono(shortPath(a.settings.OutputDir)) }},
 	}}
 
 	groups := []settingGroup{identity, runtimeG, windowG, webG, netG, custG, nativeG, packG}
@@ -888,27 +939,28 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 	if pr != nil {
 		diag := settingGroup{id: "diagnostics", title: T("group.diagnostics"), icon: icons.Stethoscope, rows: []setting{
 			{label: T("set.diag.config"), desc: T("set.diag.config.desc"), control: func() {
-				if kit.Button(k("cc"), T("common.copy"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Copy}).Clicked() {
+				kit.Button(T("common.copy"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Copy}).Key("cc").OnClick(func() {
 					b, _ := cfg.Marshal()
-					c.WriteClipboard(string(b))
+					c.Clipboard().SetText(string(b))
 					a.toast(T("set.diag.copied"), "", 1)
-				}
-				if kit.Button(k("ex"), T("action.export"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+				})
+				kit.Button(T("action.export"), kit.ButtonOpts{Size: design.ControlSM}).Key("ex").OnClick(func() {
 					a.exportProjectConfig(pr.ID, pr.Config.App.Name)
-				}
+				})
 			}},
-			{label: T("set.diag.revision"), control: func() { kit.Mono(c, fmt.Sprintf("rev %d · %s", ed.rev, pr.ID)) }},
-			{label: T("set.diag.profile"), desc: T("set.diag.profile.desc"), control: func() { kit.Mono(c, cfg.App.ProfileID).SingleLine().MaxWidth(280) }},
+			{label: T("set.diag.revision"), control: func() { kit.Mono(fmt.Sprintf("rev %d · %s", ed.rev, pr.ID)) }},
+			{label: T("set.diag.profile"), desc: T("set.diag.profile.desc"), control: func() { kit.Mono(cfg.App.ProfileID).Style(style.SingleLine(true), style.MaxWidth(280)) }},
 			{label: T("set.diag.lastBuild"), control: func() {
 				if j := a.latestJob(pr.ID); j != nil {
-					kit.Secondary(c, stageLabel(*j)+" · "+ago(j.CreatedAt))
-					if kit.Button(k("vl"), T("build.viewLog"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+					kit.Secondary(stageLabel(*j) + " · " + ago(j.CreatedAt))
+					kit.Button(T("build.viewLog"), kit.ButtonOpts{Size: design.ControlSM}).Key("vl").OnClick(func() {
 						a.projTab = 0
 						a.watch[pr.ID] = j.ID
 						a.logOpen[j.ID] = true
-					}
+						a.bump()
+					})
 				} else {
-					kit.Caption(c, T("set.diag.never"))
+					kit.Caption(T("set.diag.never"))
 				}
 			}},
 		}}
@@ -917,29 +969,28 @@ func (a *App) settingGroups(c *ui.Context, ed *editorState, pr *domain.Project) 
 	return groups
 }
 
-func (a *App) domainList(c *ui.Context, ed *editorState) {
-	p := design.Of(c)
+func (a *App) domainList(ed *editorState) {
+	p := design.Of()
 	nav := &ed.cfg.WebView.Navigation
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(6).Wrap().Children(func() {
-			remove := -1
+	domEmpty := ui.NewSignal(strings.TrimSpace(ed.newDom) == "")
+	ui.Column().Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 			for i, d := range nav.SafeDomains {
-				i := i
-				ui.Row(c.Key(d)).Height(26).Padding(0, 4, 0, 10).Gap(4).AlignItems(ui.Center).Radius(13).Background(p.Hover).Children(func() {
-					ui.Text(c, d).FontSize(design.FontSmall).TextColor(p.Text)
-					x := ui.ButtonBase(c).Label(T("common.remove")+" "+d).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer)
-					if x.Hovered() {
-						x.Background(p.Pressed)
-					}
-					x.Children(func() { kit.Glyph(c, icons.Close, 11, p.TextSecondary) })
-					if x.Clicked() {
-						remove = i
-					}
+				idx := i
+				ui.Row().Key(d).Style(style.Height(26), style.Padding(0, 4, 0, 10), style.Gap(4), style.Align(style.Center), style.Radius(13), style.Background(p.Hover)).Children(func() {
+					ui.Text(d).Style(style.FontSize(design.FontSmall), style.TextColor(p.Text))
+					x := ui.ButtonBase().Label(T("common.remove")+" "+d).Style(
+						style.Width(18), style.Height(18), style.Radius(9),
+						style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(p.Pressed)),
+					)
+					x.Children(func() { kit.Glyph(icons.Close, 11, p.TextSecondary) })
+					x.OnClick(func() {
+						nav.SafeDomains = append(nav.SafeDomains[:idx:idx], nav.SafeDomains[idx+1:]...)
+						ed.changed()
+						a.bump()
+					})
 				})
-			}
-			if remove >= 0 {
-				nav.SafeDomains = append(nav.SafeDomains[:remove:remove], nav.SafeDomains[remove+1:]...)
-				ed.changed()
 			}
 		})
 		add := func() {
@@ -952,27 +1003,30 @@ func (a *App) domainList(c *ui.Context, ed *editorState) {
 			for _, x := range nav.SafeDomains {
 				if x == d {
 					ed.newDom = ""
+					domEmpty.Set(true)
+					a.bump()
 					return
 				}
 			}
 			nav.SafeDomains = append(nav.SafeDomains, d)
 			ed.newDom = ""
+			domEmpty.Set(true)
 			ed.changed()
+			a.bump()
 		}
-		ui.Row(c).Gap(8).Children(func() {
-			in := kit.TextField(c.Key("newdom"), &ed.newDom, T("set.safeDomains.add"), kit.FieldOpts{Placeholder: T("set.safeDomains.add")}).Grow(1)
-			if in.Submitted() {
-				add()
-			}
-			if kit.Button(c.Key("adddom"), T("common.add"), kit.ButtonOpts{Disabled: strings.TrimSpace(ed.newDom) == ""}).Clicked() {
-				add()
-			}
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			kit.TextField(&ed.newDom, T("set.safeDomains.add"), kit.FieldOpts{Placeholder: T("set.safeDomains.add"), OnSubmit: add}).Key("newdom").Style(style.Grow(1)).OnChange(func() {
+				domEmpty.Set(strings.TrimSpace(ed.newDom) == "")
+			})
+			ui.Dynamic(func() {
+				kit.Button(T("common.add"), kit.ButtonOpts{Disabled: domEmpty.Get()}).Key("adddom").OnClick(add)
+			})
 		})
 	})
 }
 
-func (a *App) targetEditor(c *ui.Context, ed *editorState) {
-	p := design.Of(c)
+func (a *App) targetEditor(ed *editorState) {
+	p := design.Of()
 	all := append([]config.Target{config.DefaultTarget(a.host)}, otherTargets(a.host)...)
 	has := func(t config.Target) int {
 		for i, x := range ed.cfg.Build.Targets {
@@ -982,7 +1036,7 @@ func (a *App) targetEditor(c *ui.Context, ed *editorState) {
 		}
 		return -1
 	}
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column().Style(style.Gap(6)).Children(func() {
 		for _, t := range all {
 			t := t
 			i := has(t)
@@ -991,24 +1045,23 @@ func (a *App) targetEditor(c *ui.Context, ed *editorState) {
 			if t.OS == a.host.OS && t.Arch == a.host.Arch {
 				label = thisDevice(a.host)
 			}
-			ui.Row(c.Key(t.Key())).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key(t.Key()).Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				on := i >= 0
-				old := on
-				kit.Checkbox(c, &on, label).Disabled(unsupported)
-				if on != old {
+				kit.Checkbox(&on, label).Disabled(unsupported).OnChange(func() {
 					if on {
 						ed.cfg.Build.Targets = append(ed.cfg.Build.Targets, t)
-					} else if len(ed.cfg.Build.Targets) > 1 {
-						ed.cfg.Build.Targets = append(ed.cfg.Build.Targets[:i:i], ed.cfg.Build.Targets[i+1:]...)
+					} else if cur := has(t); cur >= 0 && len(ed.cfg.Build.Targets) > 1 {
+						ed.cfg.Build.Targets = append(ed.cfg.Build.Targets[:cur:cur], ed.cfg.Build.Targets[cur+1:]...)
 					}
 					ed.changed()
-				}
-				ui.Spacer(c)
+					a.bump()
+				})
+				ui.Spacer()
 				reason := map[string]string{"darwin": T("target.reason.darwin"), "windows": T("target.reason.windows"), "linux": T("target.reason.linux")}[t.OS]
 				if unsupported {
 					reason = T("target.needsMac")
 				}
-				ui.Text(c, reason).FontSize(design.FontSmall).TextColor(p.TextTertiary).SingleLine().MinWidth(0).Shrink(1)
+				ui.Text(reason).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextTertiary), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 			})
 		}
 	})

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/pkg/config"
 )
@@ -255,4 +256,33 @@ func TestGroupLocalMembers(t *testing.T) {
 	if _, err := a.newGroup(); err == nil {
 		t.Fatal("a missing folder must fail")
 	}
+}
+
+func TestGroupViewReactive(t *testing.T) {
+	g := testGroup(t, "https://a.example", "https://b.example")
+	tt := ui.NewTester(g.viewFn, 960, 640)
+	t.Cleanup(func() {
+		if got := tt.Untracked(); len(got) > 0 {
+			t.Errorf("untracked reads: %v", got)
+		}
+		if got := tt.StaticEffects(); len(got) > 0 {
+			t.Errorf("static effects: %v", got)
+		}
+		if got := tt.OwnedWrites(); len(got) > 0 {
+			t.Errorf("owned writes: %v", got)
+		}
+	})
+	if _, ok := tt.AccessByRole(ui.RoleButton, "https://a.example"); !ok {
+		t.Fatal("missing first member button")
+	}
+	if _, ok := tt.AccessNamed("Split View"); !ok {
+		t.Fatal("missing Split View button")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Settings"); !ok {
+		t.Fatal("missing Settings button")
+	}
+	g.show(1, false)
+	g.toggleSplit()
+	g.rotateSplit()
+	tt.Frame()
 }
