@@ -234,12 +234,10 @@ func Run(svc appservice.Service) error {
 				a.win.Hide()
 			}
 		})
-		kit.Invalidate = func() {
-			if a.win != nil {
-				a.win.Update(func() { a.bump() })
-			}
-			a.redrawSettings()
-		}
+		// kit calls Invalidate from background goroutines (icon art), and
+		// bump sets a signal, which must happen on the UI thread. One bump
+		// redraws both the main and Settings windows.
+		kit.Invalidate = func() { mygo.RunOnMain(a.bump) }
 		svc.Subscribe(a.onEvent)
 		// CLI and MCP write the same database from other processes. Poll so
 		// this already-open Library reloads instead of keeping its startup lists.
