@@ -453,34 +453,42 @@ func (a *App) toolbarTitle() {
 
 func (a *App) content() {
 	ui.Box().Key("pages").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		ui.Dynamic(func() {
+		// The page fades in when it changes, not on every bump: App state
+		// changes (a build's progress, many a second) remake only what is
+		// inside the page's column, which stays, so it does not flash.
+		ui.DynamicOn(func() string {
 			a.rev.Get()
-			a.pageView()
+			return string(a.section) + "/" + a.projectID
+		}, func(key string) {
+			kit.PageSwap(ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill))).Children(func() {
+				ui.Dynamic(func() {
+					a.rev.Get()
+					a.pageView()
+				})
+			})
 		})
 	})
 }
 
 func (a *App) pageView() {
-	kit.PageSwap(ui.Column().Key(string(a.section)+a.projectID).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill))).Children(func() {
-		switch a.section {
-		case secLibrary:
-			a.libraryView()
-		case secDiscover:
-			a.discoverView()
-		case secExtensions:
-			a.extensionsView()
-		case secBuilds:
-			a.buildsView()
-		case secRuntimes:
-			a.runtimesView()
-		case secCreate:
-			a.createView()
-		case secProject:
-			a.projectView()
-		case secGallery:
-			a.galleryView()
-		}
-	})
+	switch a.section {
+	case secLibrary:
+		a.libraryView()
+	case secDiscover:
+		a.discoverView()
+	case secExtensions:
+		a.extensionsView()
+	case secBuilds:
+		a.buildsView()
+	case secRuntimes:
+		a.runtimesView()
+	case secCreate:
+		a.createView()
+	case secProject:
+		a.projectView()
+	case secGallery:
+		a.galleryView()
+	}
 }
 
 // page is the standard scrolling content column; it starts under the
