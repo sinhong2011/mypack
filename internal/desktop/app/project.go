@@ -243,8 +243,9 @@ func (a *App) projectOverview(pr *domain.Project, p *design.Palette) {
 	if id, ok := a.watch[pr.ID]; ok {
 		j = a.jobByID(id)
 	}
+	busy := false
 	if lj := a.latestJob(pr.ID); lj != nil && (lj.Status == domain.JobRunning || lj.Status == domain.JobQueued || lj.Status == domain.JobAwaitingApproval) {
-		j = lj
+		j, busy = lj, true
 	}
 	if j != nil {
 		a.buildPanel(pr, j)
@@ -256,7 +257,8 @@ func (a *App) projectOverview(pr *domain.Project, p *design.Palette) {
 			// Open and Show in Finder live on the hero above; the row only
 			// says where the app is.
 			kit.SettingIconRow(icons.Folder, s.Color{}, T("app.location"), in.Path, nil)
-			if in.UpdateReason != "" {
+			// The scene above is the update while it builds.
+			if in.UpdateReason != "" && !busy {
 				kit.SettingIconRow(icons.ArrowUp, p.Accent, T("myapps.update.title"), in.UpdateReason, func() {
 					kit.Button(T("action.reviewUpdate"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM}).Key("upd").OnClick(func() {
 						a.dlg.openUpdate(in)
@@ -411,7 +413,16 @@ func (a *App) projectBento(pr *domain.Project) {
 					if dot != nil {
 						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(*dot), s.NoShrink(true))
 					}
-					attrs := []s.Attr{s.FontSize(design.FontTitle1), s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(p.Text), s.LetterSpacing(design.TrackTitle), s.SingleLine(true), s.MinWidth(0)}
+					attrs := []s.Attr{s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(p.Text), s.LetterSpacing(design.TrackTitle), s.MinWidth(0)}
+					if dot != nil {
+						// The status is words ("Update available",
+						// "Actualización disponible"): a step smaller than
+						// the figures, wrapping to a second line instead
+						// of cutting off.
+						attrs = append(attrs, s.FontSize(design.FontTitle2), s.MaxLines(2), s.LineHeight(1.2))
+					} else {
+						attrs = append(attrs, s.FontSize(design.FontTitle1), s.SingleLine(true))
+					}
 					if numeric {
 						attrs = append(attrs, s.FontFeatures("tnum"))
 					}

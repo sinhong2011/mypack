@@ -394,10 +394,20 @@ func (a *App) updateAll(ups []domain.Installation) {
 		return first
 	}, func(err error) {
 		l.updating = false
+		a.toastErr(err)
+		// One app: follow it to its page, where the build scene plays, as
+		// Build does (startBuild). Several stay on their tiles' rings.
+		if started == 1 && len(todo) == 1 && todo[0].pid != "" {
+			if !(a.section == secProject && a.projectID == todo[0].pid) {
+				a.openProject(todo[0].pid, 0)
+			}
+			a.projTab = 0
+			a.bump()
+			return
+		}
 		if started > 0 {
 			a.toast(T("library.updates.started", "count", started), "", 1)
 		}
-		a.toastErr(err)
 		a.bump()
 	})
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"runtime"
 
 	"github.com/egoist/mygo"
 
@@ -16,6 +17,12 @@ func brandWindowIcon() []byte { return assets.Brand256 }
 // first window. Unpackaged `go run` / ad-hoc binaries have none, so Linux
 // otherwise shows an empty tile. macOS uses the bundled icns instead.
 func setBrandAppIcon() {
+	// The brand art fills its square; a macOS icon keeps Apple's margin
+	// (AppIcon-macOS-1024.png, in the bundle's icns), so setting the art
+	// here made MyPack's Dock tile larger than its neighbours.
+	if runtime.GOOS == "darwin" {
+		return
+	}
 	png := brandWindowIcon()
 	if len(png) == 0 {
 		return
