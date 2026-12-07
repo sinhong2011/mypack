@@ -39,9 +39,10 @@ type extState struct {
 	edit      extEditor
 	query     string // the page's search
 	querySig  *ui.Signal[string]
-	tab       int  // 0 installed, 1 hub
-	tabDir    int  // the side the last tab change came from
-	adding    bool // the Add Extension sheet
+	tab       int             // 0 installed, 1 hub
+	tabSig    *ui.Signal[int] // tab, followed by the tab body alone
+	tabDir    int             // the side the last tab change came from
+	adding    bool            // the Add Extension sheet
 }
 
 // extReview is the sheet shown before anything is installed.

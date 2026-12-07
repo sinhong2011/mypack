@@ -37,6 +37,9 @@ func (a *App) extensionsView() {
 	if a.ext.querySig == nil {
 		a.ext.querySig = ui.NewSignal(a.ext.query)
 	}
+	if a.ext.tabSig == nil {
+		a.ext.tabSig = ui.NewSignal(a.ext.tab)
+	}
 	// Installs, updates and removals elsewhere (the CLI, another window)
 	// show here as soon as the store's index changes.
 	if !a.ext.loaded || !a.extStore().Modified().Equal(a.ext.indexMod) {
@@ -48,13 +51,18 @@ func (a *App) extensionsView() {
 	}
 	page(func() {
 		a.extTabsRow()
-		body := ui.Column().Key(fmt.Sprint("tab", a.ext.tab)).Style(style.Gap(24))
-		kit.TabSwap(body, a.ext.tabDir).Children(func() {
-			if a.ext.tab == 0 {
-				a.extInstalledTab()
-			} else {
-				a.extHubTab()
-			}
+		// A tab change remakes only the tab body, not the page (a.bump
+		// would), so the body keeps a parent that was on screen and its
+		// TabSwap Enter plays, and the pill's thumb glides.
+		ui.DynamicOn(a.ext.tabSig.Get, func(tab int) {
+			body := ui.Column().Key(fmt.Sprint("tab", tab)).Style(style.Gap(24))
+			kit.TabSwap(body, a.ext.tabDir).Children(func() {
+				if tab == 0 {
+					a.extInstalledTab()
+				} else {
+					a.extHubTab()
+				}
+			})
 		})
 	})
 	a.extAddSheet()
@@ -69,20 +77,21 @@ func (a *App) extTabsRow() {
 			{Label: T("ext.tab.installed"), Count: fmt.Sprint(len(a.ext.installed))},
 			{Label: T("ext.tab.hub"), Count: fmt.Sprint(len(a.ext.hub))},
 		}
-		was := a.ext.tab
 		kit.PillSegmented(&a.ext.tab, segs, T("nav.extensions"), true, func(next int) {
 			a.ext.tabDir = 1
-			if next < was {
+			if next < a.ext.tabSig.Peek() {
 				a.ext.tabDir = -1
 			}
-			a.bump()
+			a.ext.tabSig.Set(next) // no bump: see extensionsView
 		})
 		ui.Spacer()
-		ph := T("ext.search.installed")
-		if a.ext.tab == 1 {
-			ph = T("ext.search.hub")
-		}
-		kit.SearchField(a.ext.querySig, ph, nil, 260).Key("q")
+		ui.DynamicOn(a.ext.tabSig.Get, func(tab int) {
+			ph := T("ext.search.installed")
+			if tab == 1 {
+				ph = T("ext.search.hub")
+			}
+			kit.SearchField(a.ext.querySig, ph, nil, 260).Key("q")
+		})
 	})
 }
 
@@ -94,7 +103,8 @@ func (a *App) extInstalledTab() {
 		kit.EmptyState(icons.Puzzle, T("ext.empty.title"), T("ext.empty.body"), func() {
 			kit.Button(T("ext.empty.browse"), kit.ButtonOpts{Variant: kit.Primary}).Key("browse").OnClick(func() {
 				a.ext.tab, a.ext.tabDir = 1, 1
-				a.bump()
+				a.ext.tabSig.Set(1)
+				a.bump() // remakes the pill on the new tab
 			})
 			kit.Button(T("ext.add.title"), kit.ButtonOpts{Icon: icons.Plus}).Key("add").OnClick(func() {
 				a.ext.adding = true

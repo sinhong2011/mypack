@@ -200,7 +200,13 @@ func PillSegmented(sel *int, segs []PillSegment, label string, tabs bool, onChan
 				}
 			}
 			if tabs {
-				attrs = append(attrs, style.Background(style.Transparent))
+				// Selected (below) brings mygo's own look, the accent while
+				// checked; the thumb is this pill's look, so keep the
+				// segment clear, or the accent shows as the thumb glides.
+				attrs = append(attrs,
+					style.Background(style.Transparent),
+					style.Checked(style.Background(style.Transparent), style.TextColor(ldText)),
+				)
 			}
 			b := ui.ButtonBase().Key(idx).Style(attrs...).FocusRing(false)
 			if seg.Icon != nil {
