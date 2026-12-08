@@ -18,15 +18,16 @@ import (
 // fakeSvc implements the subset of Service the CLI uses.
 type fakeSvc struct {
 	appservice.Service
-	mu       sync.Mutex
-	projects []domain.Project
-	jobs     map[string]domain.BuildJob
-	nextJob  domain.BuildJob // job template returned by StartBuild
-	builds   []appservice.BuildRequest
-	updates  []appservice.UpdateRequest
-	settings appservice.Settings
-	runtimes []domain.RuntimeInfo
-	deleted  []string
+	refreshed bool
+	mu        sync.Mutex
+	projects  []domain.Project
+	jobs      map[string]domain.BuildJob
+	nextJob   domain.BuildJob // job template returned by StartBuild
+	builds    []appservice.BuildRequest
+	updates   []appservice.UpdateRequest
+	settings  appservice.Settings
+	runtimes  []domain.RuntimeInfo
+	deleted   []string
 }
 
 var host = config.Target{OS: "linux", Arch: "amd64", Format: "portable"}
@@ -103,6 +104,20 @@ func (f *fakeSvc) DeleteRuntime(_ context.Context, v, k string) error {
 func (f *fakeSvc) DownloadRuntime(_ context.Context, v, k string, p func(int64, int64)) (domain.RuntimeInfo, error) {
 	p(50, 100)
 	return domain.RuntimeInfo{Version: v, Key: k, Cached: true, Verified: true}, nil
+}
+func (f *fakeSvc) RefreshRegistry(context.Context) error { f.refreshed = true; return nil }
+func (f *fakeSvc) ClearRuntimeCache(context.Context) (int, error) {
+	n := 0
+	for i := range f.runtimes {
+		if f.runtimes[i].Cached {
+			f.runtimes[i].Cached = false
+			f.runtimes[i].Verified = false
+			f.runtimes[i].CacheSize = 0
+			f.runtimes[i].Path = ""
+			n++
+		}
+	}
+	return n, nil
 }
 func (f *fakeSvc) VerifyRuntime(_ context.Context, v, k string) error {
 	if k == "bad-key" {
@@ -413,6 +428,18 @@ func TestRuntimeCommands(t *testing.T) {
 	run(t, f, "runtime", "clean", "--all")
 	if len(f.deleted) != 2 {
 		t.Errorf("clean --all: %v", f.deleted)
+	}
+	if code, out, _ := run(t, f, "runtime", "refresh"); code != 0 || !f.refreshed || !strings.Contains(out, "registry updated") {
+		t.Errorf("refresh: %d refreshed=%v %q", code, f.refreshed, out)
+	}
+	// Re-mark two as cached for clear-cache.
+	for i := range f.runtimes {
+		if f.runtimes[i].Key == "linux-amd64" {
+			f.runtimes[i].Cached = true
+		}
+	}
+	if code, out, _ := run(t, f, "runtime", "clear-cache"); code != 0 || !strings.Contains(out, "removed") {
+		t.Errorf("clear-cache: %d %q", code, out)
 	}
 }
 

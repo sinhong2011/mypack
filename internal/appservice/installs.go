@@ -419,6 +419,26 @@ func (s *Impl) DeleteRuntime(ctx context.Context, version, key string) (err erro
 	return err
 }
 
+// RefreshRegistry implements Service.
+func (s *Impl) RefreshRegistry(ctx context.Context) (err error) {
+	defer func() { s.audit(ctx, "gui", "runtime.refresh", "", err) }()
+	s.syncRegistry(ctx)
+	if err = s.runtimes.RefreshRegistry(ctx); err == nil {
+		s.emit(Event{Kind: EventRuntimeChanged})
+	}
+	return err
+}
+
+// ClearRuntimeCache implements Service.
+func (s *Impl) ClearRuntimeCache(ctx context.Context) (removed int, err error) {
+	defer func() { s.audit(ctx, "gui", "runtime.clear-cache", "", err) }()
+	removed, err = s.runtimes.ClearCache()
+	if err == nil {
+		s.emit(Event{Kind: EventRuntimeChanged})
+	}
+	return removed, err
+}
+
 // ---- platform helpers --------------------------------------------------------
 
 // Reveal implements Service.

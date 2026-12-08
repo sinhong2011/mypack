@@ -265,6 +265,8 @@ func (stubRuntimes) Ensure(context.Context, string, string, func(int64, int64)) 
 }
 func (stubRuntimes) Verify(context.Context, string, string) error { return nil }
 func (stubRuntimes) Delete(string, string) error                  { return nil }
+func (stubRuntimes) RefreshRegistry(context.Context) error        { return nil }
+func (stubRuntimes) ClearCache() (int, error)                     { return 0, nil }
 func (stubRuntimes) CacheSize() int64                             { return 0 }
 
 type stubInstaller struct{}

@@ -1367,6 +1367,28 @@ func (s *Service) DeleteRuntime(ctx context.Context, version, key string) error 
 	return nil
 }
 
+func (s *Service) RefreshRegistry(ctx context.Context) error {
+	if err := s.sleep(ctx, 400*time.Millisecond); err != nil {
+		return err
+	}
+	s.publish(appservice.Event{Kind: appservice.EventRuntimeChanged})
+	return nil
+}
+
+func (s *Service) ClearRuntimeCache(ctx context.Context) (int, error) {
+	s.mu.Lock()
+	removed := 0
+	for _, rt := range s.runtimes {
+		if rt.Cached {
+			rt.Cached, rt.Verified, rt.CacheSize, rt.Path = false, false, 0, ""
+			removed++
+		}
+	}
+	s.mu.Unlock()
+	s.publish(appservice.Event{Kind: appservice.EventRuntimeChanged})
+	return removed, nil
+}
+
 // ---- platform, settings -------------------------------------------------------
 
 func (s *Service) HostTarget() config.Target                     { return s.host }
