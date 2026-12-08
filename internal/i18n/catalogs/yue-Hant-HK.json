@@ -896,5 +896,12 @@
   "ext.detail.options": "選項",
   "ext.detail.options.desc": "呢個擴充功能提供嘅設定。所有執行佢嘅 App 都會用。重新開啟嗰啲 App 先至生效。",
   "ext.detail.options.saved": "已儲存選項",
-  "ext.detail.options.apply": "套用"
+  "ext.detail.options.apply": "套用",
+  "look.glass": "玻璃背景",
+  "look.glass.desc": "磨砂半透明視窗。頁面透明嘅位會透出桌面。Linux 冇系統模糊。",
+  "look.glass.style": "玻璃樣式",
+  "look.glass.frosted": "磨砂",
+  "look.glass.clear": "通透",
+  "settings.glass": "玻璃背景",
+  "settings.glass.desc": "MyPack 用磨砂半透明視窗。要完全生效請重新開啟 MyPack。"
 }

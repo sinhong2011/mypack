@@ -241,3 +241,25 @@ func TestGlassWindowOptions(t *testing.T) {
 		t.Fatalf("glass windows are inset like Seamless: %+v %+v", o.TitleBarStyle, o.TrafficLightPosition)
 	}
 }
+
+func TestGlassBackgroundWindowOptions(t *testing.T) {
+	a := &App{cfg: &config.Config{}}
+	a.cfg.Window.Glass.Enabled = true
+	a.cfg.Window.Background = "#112233"
+	o := a.windowOptions(true, false)
+	if !o.Transparent || o.Vibrancy != mygo.VibrancyGlass {
+		t.Fatalf("frosted glass: transparent=%v vibrancy=%q", o.Transparent, o.Vibrancy)
+	}
+	if o.BackgroundColor != "" {
+		t.Fatalf("solid background must clear over glass, got %q", o.BackgroundColor)
+	}
+	if !a.glassWebView() {
+		t.Fatal("glass web views must be transparent")
+	}
+	a.cfg.Window.Glass.Style = config.GlassClear
+	a.cfg.Window.Glass.Tint = "#abcdef80"
+	o = a.windowOptions(true, false)
+	if o.Vibrancy != mygo.VibrancyGlassClear || o.VibrancyTint != "#abcdef80" {
+		t.Fatalf("clear glass: vibrancy=%q tint=%q", o.Vibrancy, o.VibrancyTint)
+	}
+}

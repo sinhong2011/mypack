@@ -34,7 +34,13 @@ func (a *App) view() {
 	c := ui.Current()
 	design.Apply()
 	kit.Strings.Close = T("common.close")
-	c.Root().Style(style.Background(ldChrome))
+	vib := c.Vibrancy()
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		if vib.Get() {
+			return style.Background(style.Transparent)
+		}
+		return style.Background(ldChrome)
+	}))
 
 	dragging := ui.NewSignal(false)
 	win := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
@@ -50,7 +56,12 @@ func (a *App) view() {
 
 	win.Children(func() {
 		// The chrome: one flat surface.
-		ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(ldChrome)).PassThrough(true).AccessHidden(true)
+		ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Dynamic(func() style.Attr {
+			if vib.Get() {
+				return style.Background(style.Transparent)
+			}
+			return style.Background(ldChrome)
+		})).PassThrough(true).AccessHidden(true)
 		ui.Row().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
 			a.sidebar()
 			in := design.CanvasInset

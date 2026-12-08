@@ -73,7 +73,7 @@ func TestProjectBuildValidation(t *testing.T) {
 
 func TestNativeAndUAPresetDefaults(t *testing.T) {
 	c := New("Mail", Source{Type: SourceURL, Value: "https://mail.example.com"}, Target{OS: "darwin", Arch: "arm64"})
-	if c.Runtime.Version != DefaultRuntimeVersion || DefaultRuntimeVersion != "1.0.14" {
+	if c.Runtime.Version != DefaultRuntimeVersion || DefaultRuntimeVersion != "1.0.15" {
 		t.Fatalf("runtime version = %q", c.Runtime.Version)
 	}
 	if c.Native.NotificationsMode() != "allow" || c.Native.BadgeMode() != "auto" || !c.Native.LinkRoutingEnabled() {
@@ -400,15 +400,46 @@ func TestGlassTitleBar(t *testing.T) {
 	}
 }
 
+func TestGlassBackground(t *testing.T) {
+	host := Target{OS: "darwin", Arch: "arm64"}
+	c := New("Docs", Source{Type: SourceURL, Value: "https://docs.example.com"}, host)
+	c.Runtime.Version = "1.0.14"
+	c.Window.Glass.Enabled = true
+	c.ApplyDefaults(host)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("glass background must validate: %v", err)
+	}
+	if c.Runtime.Version != "1.0.15" {
+		t.Fatalf("glass background needs 1.0.15, got %s", c.Runtime.Version)
+	}
+	if c.Window.Glass.EffectiveStyle() != GlassFrosted {
+		t.Fatalf("default style is frosted, got %q", c.Window.Glass.EffectiveStyle())
+	}
+	c.Window.Glass.Style = "mist"
+	if err := c.Validate(); err == nil {
+		t.Fatal("an unknown glass style must be refused")
+	}
+	c.Window.Glass.Style = GlassClear
+	c.Window.Glass.Tint = "#3366ff80"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("clear glass with alpha tint must validate: %v", err)
+	}
+	c.Window.Glass.Tint = "not-a-colour"
+	if err := c.Validate(); err == nil {
+		t.Fatal("a bad glass tint must be refused")
+	}
+}
+
 // The installer bundles DefaultRuntimeVersion. A feature that needs a newer
 // runtime makes every project using it download one on first build, even on
 // a fresh install, so the default must keep up with MinRuntime.
 func TestDefaultRuntimeCoversEveryFeature(t *testing.T) {
 	host := Target{OS: "darwin", Arch: "arm64"}
 	for name, on := range map[string]func(*Config){
-		"glass":   func(c *Config) { c.Window.TitleBarStyle = "glass" },
-		"tabs":    func(c *Config) { c.Window.Tabs = true },
-		"menuBar": func(c *Config) { c.Window.Mode = ModeMenuBar },
+		"glass":           func(c *Config) { c.Window.TitleBarStyle = "glass" },
+		"glassBackground": func(c *Config) { c.Window.Glass.Enabled = true },
+		"tabs":            func(c *Config) { c.Window.Tabs = true },
+		"menuBar":         func(c *Config) { c.Window.Mode = ModeMenuBar },
 	} {
 		c := New("Docs", Source{Type: SourceURL, Value: "https://docs.example.com"}, host)
 		on(c)

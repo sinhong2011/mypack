@@ -361,6 +361,10 @@ func (g *glance) open(owner *mygo.Page, url string, from glanceRect) {
 func (g *glance) newView(url string) (*mygo.WebView, error) {
 	a := g.a
 	wo := mygo.WebViewOptions{URL: url, Page: a.pageOptions(), BackgroundColor: a.cfg.Window.Background}
+	if a.glassWebView() {
+		wo.Transparent = true
+		wo.BackgroundColor = ""
+	}
 	v, err := g.win.NewWebView(wo)
 	if err != nil && wo.BackgroundColor != "" {
 		wo.BackgroundColor = ""

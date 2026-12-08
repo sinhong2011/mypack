@@ -393,6 +393,7 @@ func (a *App) windowOptions(main, strip bool) mygo.WindowOptions {
 		AlwaysOnTop:     w.AlwaysOnTop,
 		BackgroundColor: w.Background,
 	}
+	a.applyGlassOptions(&o)
 	if !strip {
 		o.Page = a.pageOptions()
 	}
@@ -415,6 +416,37 @@ func (a *App) windowOptions(main, strip bool) mygo.WindowOptions {
 		o.Maximized, o.FullScreen = w.Maximized, w.Fullscreen
 	}
 	return o
+}
+
+// applyGlassOptions sets the frosted translucent window background from
+// window.glass. The desktop shows through where the page is transparent.
+func (a *App) applyGlassOptions(o *mygo.WindowOptions) {
+	if a == nil || a.cfg == nil || !a.cfg.Window.Glass.Enabled {
+		return
+	}
+	o.Transparent = true
+	switch a.cfg.Window.Glass.EffectiveStyle() {
+	case config.GlassClear:
+		o.Vibrancy = mygo.VibrancyGlassClear
+	default:
+		o.Vibrancy = mygo.VibrancyGlass
+	}
+	if t := strings.TrimSpace(a.cfg.Window.Glass.Tint); t != "" {
+		o.VibrancyTint = t
+	}
+	// An opaque fill would cover the glass until the page paints.
+	if o.BackgroundColor != "" && !strings.Contains(o.BackgroundColor, "/") {
+		// Keep light-dark(...) and colours with alpha; drop solid #rrggbb fills.
+		if len(o.BackgroundColor) == 7 && o.BackgroundColor[0] == '#' {
+			o.BackgroundColor = ""
+		}
+	}
+}
+
+// glassWebView reports whether web views should be transparent so the
+// window glass shows through transparent parts of the page.
+func (a *App) glassWebView() bool {
+	return a != nil && a.cfg != nil && a.cfg.Window.Glass.Enabled
 }
 
 // openWindow creates an app window loading url and returns it with its web

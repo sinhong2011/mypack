@@ -97,7 +97,7 @@ func (a *App) openSettings(pane settingsPane) {
 		a.selectPane(pane)
 	}
 	if a.setWin == nil {
-		a.setWin = mygo.NewWindow(mygo.WindowOptions{
+		setOpts := mygo.WindowOptions{
 			Title:                T("nav.settings"),
 			Width:                860,
 			Height:               620,
@@ -109,7 +109,12 @@ func (a *App) openSettings(pane settingsPane) {
 			StateKey:             "settings",
 			HideWindowButtons:    ownWindowButtons,
 			Content:              ui.View(a.settingsWindowView),
-		})
+		}
+		if a.settings.GlassBackground {
+			setOpts.Transparent = true
+			setOpts.Vibrancy = mygo.VibrancyGlass
+		}
+		a.setWin = mygo.NewWindow(setOpts)
 		setWindowIcon(a.setWin, brandWindowIcon())
 		a.watchWindowChrome(a.setWin, a.refreshLogin)
 		// Closing hides it, so it opens again where it was.
@@ -162,7 +167,13 @@ func (a *App) settingsWindowView() {
 	a.ensureSignals()
 	c := ui.Current()
 	design.Apply()
-	c.Root().Style(style.Background(ldChrome))
+	vib := c.Vibrancy()
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		if vib.Get() {
+			return style.Background(style.Transparent)
+		}
+		return style.Background(ldChrome)
+	}))
 	bar := c.TitleBar()
 	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
 		a.settingsSidebar()
@@ -327,6 +338,7 @@ func (a *App) settingsGeneral() {
 			})
 		})
 		a.themeRow()
+		a.glassBackgroundRow()
 		kit.SettingIconRow(icons.Bell, style.Color{}, T("settings.menubar"), T("settings.menubar.desc"), func() {
 			v := a.settings.ShowMenuBarIcon
 			kit.Switch(&v, T("settings.menubar")).Key("mb").OnChange(func() {
@@ -337,6 +349,20 @@ func (a *App) settingsGeneral() {
 			})
 		})
 		a.openAtLoginRow()
+	})
+}
+
+// glassBackgroundRow turns on the frosted translucent window for MyPack.
+func (a *App) glassBackgroundRow() {
+	on := a.settings.GlassBackground
+	kit.SettingIconRow(icons.Sparkles, style.Color{}, T("settings.glass"), T("settings.glass.desc"), func() {
+		kit.Switch(&on, T("settings.glass")).Key("sw-set-glass").OnChange(func() {
+			a.settings.GlassBackground = on
+			a.saveSettings()
+			applyWindowGlass(a.win, on)
+			applyWindowGlass(a.setWin, on)
+			a.bump()
+		})
 	})
 }
 

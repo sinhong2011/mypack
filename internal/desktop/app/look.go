@@ -97,6 +97,7 @@ func (a *App) lookAndBehaviourOpts(cfg *config.Config, changed func(), account *
 			if !cfg.IsGroup() && w.EffectiveMode() != config.ModeMenuBar {
 				a.glanceRows(cfg, changed)
 			}
+			a.glassRows(cfg, changed)
 			a.blockingRow(cfg, changed)
 			badge := cfg.Native.BadgeMode() != "off"
 			a.lookRow(icons.Message, s.Color{}, T("look.badge"), T("look.badge.desc"), func() {
@@ -479,6 +480,35 @@ func (a *App) glanceRows(cfg *config.Config, changed func()) {
 			}
 			changed()
 			a.bump()
+		})
+	})
+}
+
+// glassRows are window.glass: frosted translucent window background.
+func (a *App) glassRows(cfg *config.Config, changed func()) {
+	g := &cfg.Window.Glass
+	a.lookRow(icons.Sparkles, s.Color{}, T("look.glass"), T("look.glass.desc"), func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			if g.Enabled {
+				v := g.EffectiveStyle()
+				kit.PopUp(&v, []kit.Option{
+					{Value: config.GlassFrosted, Label: T("look.glass.frosted")},
+					{Value: config.GlassClear, Label: T("look.glass.clear")},
+				}, T("look.glass.style")).Key("pp-glass").Style(s.Width(112)).OnChange(func() {
+					g.Style = v
+					if v == config.GlassFrosted {
+						g.Style = ""
+					}
+					changed()
+					a.bump()
+				})
+			}
+			on := g.Enabled
+			kit.Switch(&on, T("look.glass")).Key("sw-glass").OnChange(func() {
+				g.Enabled = on
+				changed()
+				a.bump()
+			})
 		})
 	})
 }

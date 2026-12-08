@@ -892,5 +892,12 @@
   "ext.search.installed": "搜尋已安裝",
   "ext.search.hub": "搜尋擴充中心",
   "ext.tab.installed": "已安裝",
-  "ext.tab.hub": "擴充中心"
+  "ext.tab.hub": "擴充中心",
+  "look.glass": "玻璃背景",
+  "look.glass.desc": "磨砂半透明視窗。頁面透明處會透出桌面。Linux 沒有系統模糊。",
+  "look.glass.style": "玻璃樣式",
+  "look.glass.frosted": "磨砂",
+  "look.glass.clear": "通透",
+  "settings.glass": "玻璃背景",
+  "settings.glass.desc": "為 MyPack 使用磨砂半透明視窗。需重新開啟 MyPack 後完全生效。"
 }

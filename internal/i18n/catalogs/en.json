@@ -1038,5 +1038,12 @@
   "ext.detail.options": "Options",
   "ext.detail.options.desc": "Settings this extension declares. They apply in every app that runs it. Reopen those apps to apply.",
   "ext.detail.options.saved": "Options saved",
-  "ext.detail.options.apply": "Apply"
+  "ext.detail.options.apply": "Apply",
+  "look.glass": "Glass background",
+  "look.glass.desc": "Frosted translucent window. The desktop shows through transparent parts of the page. Not blurred on Linux.",
+  "look.glass.style": "Glass style",
+  "look.glass.frosted": "Frosted",
+  "look.glass.clear": "Clear",
+  "settings.glass": "Glass background",
+  "settings.glass.desc": "Frosted translucent window for MyPack. Reopen MyPack to apply fully."
 }

@@ -138,7 +138,7 @@ const S = {
   window: Object.assign({
     width: 1200, height: 780, minWidth: 480, minHeight: 360, zoom: 100,
     alwaysOnTop: false, fullscreen: false, hideOnClose: false, multiWindow: false,
-    darkMode: "system", titleBarStyle: "default", mode: "", tabs: false,
+    darkMode: "system", titleBarStyle: "default", mode: "", tabs: false, glass: {enabled:false, style:"frosted", tint:""},
     sidebarEdge: "", sidebarAutoHide: false, panelWidth: 0, panelHeight: 0
   }, boot.window || {}),
   webview: Object.assign({
@@ -218,6 +218,8 @@ const views = {
       ${isGroup
         ? field("tb", lab("Title bar", "This group uses a hidden title bar so the icon rail can sit in the chrome.") + `<div class="note">Hidden</div>`)
         : field("tb", lab("Title bar", boot.lite ? "Hidden, overlay and glass need the full runtime." : "A rebuild is needed after changing this.") + `<div class="ctrl">${sel("titleBarStyle", [["default","Standard"],["hidden","Hidden"],["overlay","Overlay"],["glass","Glass"]])}</div>`)}
+      ${field("glassBg", lab("Glass background", "Frosted translucent window. The desktop shows through transparent parts of the page. Restart to apply. Not blurred on Linux.") + tog("glassEnabled"))}
+      ${S.window.glass && S.window.glass.enabled ? field("glassSt", lab("Glass style", "Frosted keeps text readable. Clear is lighter, for pages that bring their own contrast.") + `<div class="ctrl">${sel("glassStyle", [["frosted","Frosted"],["clear","Clear"]])}</div>`) : ""}
       ${isGroup ? "" : field("tabs", lab("Tabs", boot.lite ? "Tabs need a rebuild with the full runtime." : "Opens links in tabs instead of new windows. Restart to apply.") + tog("tabs"))}
       ${field("fs", lab("Start full screen") + tog("fullscreen"))}
       ${field("mw", lab("Allow extra windows") + tog("multiWindow"))}
@@ -395,14 +397,14 @@ function bind() {
   const touch = () => scheduleSave();
   ["title","darkMode","zoom","alwaysOnTop","hideOnClose","notifications","badgeOn",
    "width","height","minWidth","minHeight","mode","panelWidth","panelHeight","sidebarEdge",
-   "sidebarAutoHide","titleBarStyle","tabs","fullscreen","multiWindow",
+   "sidebarAutoHide","titleBarStyle","glassEnabled","glassStyle","tabs","fullscreen","multiWindow",
    "externalByDefault","popups","userAgentPreset","userAgent","restoreLastUrl","findInPage","devTools",
    "internalUrlRegex","downloadDirectory","proxy","basicAuthUser",
    "incognito","trackers","cookieBanners","tray","startToTray","linkRouting",
    "dragDrop","camera","microphone","css","js",
    "gEnabled","gTrigger","gExternal","gWidth","gAnimation"].forEach(id => on(id, () => {
      read();
-     if (id==="mode"||id==="userAgentPreset"||id==="gEnabled"||id==="gTrigger") render();
+     if (id==="mode"||id==="userAgentPreset"||id==="gEnabled"||id==="gTrigger"||id==="glassEnabled"||id==="glassStyle") render();
      touch();
    }));
   click("showDl", () => say("mypack:settings:downloads"));
@@ -448,6 +450,8 @@ function fill() {
   set("sidebarEdge", S.window.sidebarEdge || "right");
   set("sidebarAutoHide", S.window.sidebarAutoHide);
   set("titleBarStyle", S.window.titleBarStyle || "default");
+  const gl = S.window.glass || {enabled:false, style:"frosted"};
+  set("glassEnabled", !!gl.enabled); set("glassStyle", gl.style || "frosted");
   set("tabs", S.window.tabs); set("fullscreen", S.window.fullscreen); set("multiWindow", S.window.multiWindow);
   set("externalByDefault", S.webview.externalByDefault ? "1" : "0");
   set("popups", S.webview.navigation.popups || "internal");
@@ -498,6 +502,13 @@ function read() {
   if ($("sidebarEdge")) S.window.sidebarEdge = val("sidebarEdge", "right") === "right" ? "" : val("sidebarEdge", "");
   if ($("sidebarAutoHide")) S.window.sidebarAutoHide = chk("sidebarAutoHide", false);
   if ($("titleBarStyle")) S.window.titleBarStyle = val("titleBarStyle", "default");
+  if (!S.window.glass) S.window.glass = {enabled:false, style:"", tint:""};
+  if ($("glassEnabled")) S.window.glass.enabled = chk("glassEnabled", false);
+  if ($("glassStyle")) {
+    const st = val("glassStyle", "frosted");
+    S.window.glass.style = st === "frosted" ? "" : st;
+  }
+  if (!S.window.glass.enabled) { S.window.glass = {enabled:false, style:"", tint:""}; }
   if ($("tabs")) S.window.tabs = chk("tabs", false);
   if ($("fullscreen")) S.window.fullscreen = chk("fullscreen", false);
   if ($("multiWindow")) S.window.multiWindow = chk("multiWindow", false);

@@ -763,5 +763,12 @@
   "window.minimize": "最小化",
   "window.maximize": "最大化",
   "window.restore": "元に戻す",
-  "builds.startedFrom": "{actor} から開始"
+  "builds.startedFrom": "{actor} から開始",
+  "look.glass": "ガラス背景",
+  "look.glass.desc": "すりガラスの半透明ウィンドウ。ページの透明部分からデスクトップが見えます。Linux ではぼかしなし。",
+  "look.glass.style": "ガラスのスタイル",
+  "look.glass.frosted": "すりガラス",
+  "look.glass.clear": "クリア",
+  "settings.glass": "ガラス背景",
+  "settings.glass.desc": "MyPack をすりガラスの半透明ウィンドウにします。完全に適用するには MyPack を開き直してください。"
 }

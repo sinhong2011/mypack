@@ -215,7 +215,7 @@ func Run(svc appservice.Service) error {
 
 	mygo.App.WhenReady(func() {
 		setBrandAppIcon()
-		a.win = mygo.NewWindow(mygo.WindowOptions{
+		winOpts := mygo.WindowOptions{
 			Title:                "MyPack",
 			Width:                1200,
 			Height:               780,
@@ -227,7 +227,12 @@ func Run(svc appservice.Service) error {
 			StateKey:             "main",
 			HideWindowButtons:    ownWindowButtons,
 			Content:              ui.View(a.view),
-		})
+		}
+		if a.settings.GlassBackground {
+			winOpts.Transparent = true
+			winOpts.Vibrancy = mygo.VibrancyGlass
+		}
+		a.win = mygo.NewWindow(winOpts)
 		setWindowIcon(a.win, brandWindowIcon())
 		a.watchWindowChrome(a.win)
 		a.win.OnClose(func(e *mygo.CloseEvent) {
@@ -272,6 +277,18 @@ func applyAppearance(s string) {
 		mygo.Theme.SetSource(mygo.ThemeDark)
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
+
+// applyWindowGlass sets or clears the frosted translucent window background.
+func applyWindowGlass(w *mygo.Window, on bool) {
+	if w == nil {
+		return
+	}
+	if on {
+		w.SetVibrancy(mygo.VibrancyGlass)
+	} else {
+		w.SetVibrancy(mygo.VibrancyNone)
 	}
 }
 

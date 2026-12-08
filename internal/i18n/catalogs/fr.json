@@ -763,5 +763,12 @@
   "window.minimize": "Réduire",
   "window.maximize": "Agrandir",
   "window.restore": "Restaurer",
-  "builds.startedFrom": "Lancé depuis {actor}"
+  "builds.startedFrom": "Lancé depuis {actor}",
+  "look.glass": "Fond en verre",
+  "look.glass.desc": "Fenêtre translucide givrée. Le bureau apparaît là où la page est transparente. Pas de flou sous Linux.",
+  "look.glass.style": "Style de verre",
+  "look.glass.frosted": "Givré",
+  "look.glass.clear": "Clair",
+  "settings.glass": "Fond en verre",
+  "settings.glass.desc": "Fenêtre translucide givrée pour MyPack. Rouvrez MyPack pour l’appliquer pleinement."
 }
