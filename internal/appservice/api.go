@@ -231,8 +231,10 @@ type Storage struct {
 type Settings struct {
 	Language   string `json:"language"`   // "system" or a locale ID
 	Appearance string `json:"appearance"` // "system" | "light" | "dark"
-	OutputDir  string `json:"outputDir"`
-	InstallDir string `json:"installDir"`
+	// GlassBackground gives MyPack a frosted translucent window.
+	GlassBackground bool   `json:"glassBackground,omitempty"`
+	OutputDir       string `json:"outputDir"`
+	InstallDir      string `json:"installDir"`
 	// DownloadDir is the default folder new builds start with when they do
 	// not set their own network.downloadDirectory. A running app can still
 	// change it in its Settings. Empty = the system Downloads folder.

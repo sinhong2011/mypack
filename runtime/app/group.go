@@ -191,6 +191,10 @@ func (g *group) attach(w *mygo.Window) *mygo.Page {
 			m.sess = mygo.NewSession(a.cfg.App.ProfileID + groupSessionID + m.cfg.ID)
 		}
 		wo := mygo.WebViewOptions{URL: m.home, Page: a.pageOptionsIn(m.sess), BackgroundColor: a.cfg.Window.Background}
+		if a.glassWebView() {
+			wo.Transparent = true
+			wo.BackgroundColor = ""
+		}
 		v, err := w.NewWebView(wo)
 		if err != nil && wo.BackgroundColor != "" {
 			wo.BackgroundColor = ""

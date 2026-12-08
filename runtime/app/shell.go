@@ -451,6 +451,10 @@ func (s *shell) hasPage(p *mygo.Page) bool { return p != nil && s.page.Load() ==
 func (s *shell) attach(url string) (*mygo.Page, error) {
 	a := s.a
 	wo := mygo.WebViewOptions{URL: url, Page: a.pageOptions(), BackgroundColor: a.cfg.Window.Background}
+	if a.glassWebView() {
+		wo.Transparent = true
+		wo.BackgroundColor = ""
+	}
 	v, err := s.win.NewWebView(wo)
 	if err != nil && wo.BackgroundColor != "" {
 		wo.BackgroundColor = ""

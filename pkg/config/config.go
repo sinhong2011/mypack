@@ -22,7 +22,7 @@ import (
 const SchemaVersion = 1
 
 // DefaultRuntimeVersion is the runtime version new projects pin (ADR-005).
-const DefaultRuntimeVersion = "1.0.14"
+const DefaultRuntimeVersion = "1.0.15"
 
 // Config is the full mypack.json document.
 type Config struct {
@@ -233,9 +233,13 @@ const (
 )
 
 var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var hexColorAlphaRe = regexp.MustCompile(`^#[0-9a-fA-F]{8}$`)
 
 // IsHexColor reports whether s is a "#rrggbb" colour.
 func IsHexColor(s string) bool { return hexColorRe.MatchString(s) }
+
+// IsHexColorAlpha reports whether s is a "#rrggbbaa" colour.
+func IsHexColorAlpha(s string) bool { return hexColorAlphaRe.MatchString(s) }
 
 func (st *IconStyle) validate(add func(field, code, msg string)) {
 	const f = "app.icon.style."
@@ -328,6 +332,10 @@ type WindowConfig struct {
 	// 1.0.13+, full tier), as Zen Browser's Glance does: a modifier-click on a link
 	// opens it there instead of navigating away.
 	Glance GlanceConfig `json:"glance,omitzero"`
+	// Glass is a frosted translucent window background (runtime 1.0.15+):
+	// the desktop shows through the window where the page is transparent
+	// (macOS Liquid Glass, Windows Acrylic; Linux has no system blur).
+	Glass GlassConfig `json:"glass,omitzero"`
 	// SidebarEdge is the screen edge of a sidebar: "right" (default, empty)
 	// or "left".
 	SidebarEdge string `json:"sidebarEdge,omitempty"`
@@ -397,6 +405,31 @@ func (g GlanceConfig) EffectiveTrigger() string {
 		return GlanceAlt
 	}
 	return g.Trigger
+}
+
+// GlassConfig is window.glass: a frosted translucent window background.
+type GlassConfig struct {
+	// Enabled turns the glass window background on.
+	Enabled bool `json:"enabled,omitempty"`
+	// Style is how frosted the glass is: "frosted" (default, empty) or "clear".
+	Style string `json:"style,omitempty"`
+	// Tint tints the glass, as a CSS colour (#rrggbb or #rrggbbaa). Empty = none.
+	// Only macOS 26's Liquid Glass applies the tint.
+	Tint string `json:"tint,omitempty"`
+}
+
+// Glass styles (window.glass.style).
+const (
+	GlassFrosted = "frosted"
+	GlassClear   = "clear"
+)
+
+// EffectiveStyle is the glass style, defaulting to frosted.
+func (g GlassConfig) EffectiveStyle() string {
+	if g.Style == "" {
+		return GlassFrosted
+	}
+	return g.Style
 }
 
 // Window modes (window.mode).
@@ -597,6 +630,8 @@ func (c *Config) RuntimeTier() string {
 // MinRuntime is the earliest runtime that has every feature c turns on.
 func (c *Config) MinRuntime() string {
 	switch {
+	case c.Window.Glass.Enabled:
+		return "1.0.15"
 	case c.Window.Glance.Enabled:
 		return "1.0.13"
 	case c.Window.TitleBarStyle == "glass":
@@ -994,6 +1029,14 @@ func (c *Config) Validate() error {
 	case "", GlanceSmooth, GlanceQuick, GlanceRelaxed, GlanceOff:
 	default:
 		add("window.glance.animation", "INVALID_ENUM", "must be smooth, quick, relaxed or off")
+	}
+	switch w.Glass.Style {
+	case "", GlassFrosted, GlassClear:
+	default:
+		add("window.glass.style", "INVALID_ENUM", "must be frosted or clear")
+	}
+	if w.Glass.Tint != "" && !IsHexColor(w.Glass.Tint) && !IsHexColorAlpha(w.Glass.Tint) {
+		add("window.glass.tint", "INVALID_COLOR", "the tint must look like #3366ff or #3366ff80")
 	}
 	switch w.Mode {
 	case "", ModeWindow, ModeCompact, ModeMenuBar, ModeSidebar:

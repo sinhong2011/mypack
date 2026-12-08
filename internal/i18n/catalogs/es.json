@@ -763,5 +763,12 @@
   "window.minimize": "Minimizar",
   "window.maximize": "Maximizar",
   "window.restore": "Restaurar",
-  "builds.startedFrom": "Iniciado desde {actor}"
+  "builds.startedFrom": "Iniciado desde {actor}",
+  "look.glass": "Fondo de cristal",
+  "look.glass.desc": "Ventana translúcida esmerilada. El escritorio se ve por las partes transparentes de la página. Sin desenfoque en Linux.",
+  "look.glass.style": "Estilo de cristal",
+  "look.glass.frosted": "Esmerilado",
+  "look.glass.clear": "Claro",
+  "settings.glass": "Fondo de cristal",
+  "settings.glass.desc": "Ventana translúcida esmerilada para MyPack. Vuelve a abrir MyPack para aplicarlo por completo."
 }

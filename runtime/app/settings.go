@@ -571,6 +571,9 @@ func settingsNeedRestart(a, b *config.Config) bool {
 	return a.WebView.Incognito != b.WebView.Incognito ||
 		a.Window.TitleBarStyle != b.Window.TitleBarStyle ||
 		a.Window.Tabs != b.Window.Tabs ||
+		a.Window.Glass.Enabled != b.Window.Glass.Enabled ||
+		a.Window.Glass.EffectiveStyle() != b.Window.Glass.EffectiveStyle() ||
+		a.Window.Glass.Tint != b.Window.Glass.Tint ||
 		// The window's layout and every page's click hook are set up at launch.
 		a.Window.Glance.Enabled != b.Window.Glance.Enabled ||
 		a.Window.Glance.EffectiveTrigger() != b.Window.Glance.EffectiveTrigger() ||
