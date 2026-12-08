@@ -10,7 +10,7 @@ import (
 
 func (a *app) cmdRuntime(args []string) int {
 	if len(args) == 0 {
-		return a.usageErr(a.globalJSON, "usage: mypack runtime list|download|verify|clean")
+		return a.usageErr(a.globalJSON, "usage: mypack runtime list|download|verify|clean|refresh|clear-cache")
 	}
 	sub, rest := args[0], args[1:]
 	var asJSON bool
@@ -114,6 +114,37 @@ func (a *app) cmdRuntime(args []string) int {
 		}
 		if asJSON {
 			a.okJSON(map[string]any{"results": results})
+		}
+		return ExitOK
+
+	case "refresh":
+		if err := svc.RefreshRegistry(ctx); err != nil {
+			return a.fail(err, asJSON, nil)
+		}
+		rs, err := svc.ListRuntimes(ctx)
+		if err != nil {
+			return a.fail(err, asJSON, nil)
+		}
+		if asJSON {
+			a.okJSON(map[string]any{"runtimes": rs})
+			return ExitOK
+		}
+		fmt.Fprintf(a.out, "registry updated (%d runtimes listed)\n", len(rs))
+		return ExitOK
+
+	case "clear-cache":
+		n, err := svc.ClearRuntimeCache(ctx)
+		if err != nil {
+			return a.fail(err, asJSON, nil)
+		}
+		if asJSON {
+			a.okJSON(map[string]any{"removed": n})
+			return ExitOK
+		}
+		if n == 0 {
+			fmt.Fprintln(a.out, "nothing to remove")
+		} else {
+			fmt.Fprintf(a.out, "removed %d cached runtime(s)\n", n)
 		}
 		return ExitOK
 

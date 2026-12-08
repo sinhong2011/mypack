@@ -346,6 +346,8 @@ func (a *App) toolbar() {
 				a.projectToolbar()
 			case secDiscover:
 				a.discoverToolbar()
+			case secRuntimes:
+				a.runtimesToolbar()
 			}
 			switch a.section {
 			case secLibrary, secProject, secCreate, secGallery, secExtensions:

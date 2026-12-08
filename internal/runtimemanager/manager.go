@@ -403,6 +403,13 @@ func (m *Manager) Refresh(ctx context.Context) (*Manifest, error) {
 	return man, nil
 }
 
+// RefreshRegistry fetches and persists the remote registry. It is the
+// Runtimes-interface form of Refresh (error only).
+func (m *Manager) RefreshRegistry(ctx context.Context) error {
+	_, err := m.Refresh(ctx)
+	return err
+}
+
 // checkManifest verifies signature, expiry and anti-rollback.
 func (m *Manager) checkManifest(raw, sig []byte) (*Manifest, error) {
 	keys := m.trusted()
@@ -754,7 +761,7 @@ func (m *Manager) Status(ctx context.Context, version, key string) (domain.Runti
 		return ri, de
 	}
 	return ri, newErr("RUNTIME_NOT_FOUND", fmt.Sprintf("Runtime %s for %s is not cached and no manifest lists it", version, key), nil,
-		"Run a build with downloads allowed, or list runtimes to refresh the registry manifest.")
+		"Refresh the runtime registry, or run a build with downloads allowed.")
 }
 
 // Ensure returns the path of the verified runtime executable, downloading it
@@ -1085,3 +1092,48 @@ func (m *Manager) Delete(version, key string) error {
 
 // CacheSize returns total bytes used by the runtime cache.
 func (m *Manager) CacheSize() int64 { return dirSize(m.cacheDir) }
+
+// ClearCache removes every downloaded runtime from the cache. The cached
+// registry manifest under _registry is kept so List still works offline.
+// Call Refresh to fetch the latest registry. Returns how many runtimes
+// were removed.
+func (m *Manager) ClearCache() (int, error) {
+	ents, err := os.ReadDir(m.cacheDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	var first error
+	for _, e := range ents {
+		name := e.Name()
+		if name == registryDir {
+			continue
+		}
+		full := filepath.Join(m.cacheDir, name)
+		if strings.HasPrefix(name, ".tmp-") {
+			if err := os.RemoveAll(full); err != nil && first == nil {
+				first = err
+			}
+			continue
+		}
+		// Count each version/key that has a marker, then remove the version tree.
+		keys, _ := os.ReadDir(full)
+		n := 0
+		for _, k := range keys {
+			if _, err := readMarker(filepath.Join(full, k.Name())); err == nil {
+				n++
+			}
+		}
+		if err := os.RemoveAll(full); err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		removed += n
+	}
+	return removed, first
+}

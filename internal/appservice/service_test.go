@@ -99,7 +99,13 @@ func (f *fakeRuntimes) Ensure(ctx context.Context, v, k string, p func(a, b int6
 }
 func (f *fakeRuntimes) Verify(ctx context.Context, v, k string) error { return nil }
 func (f *fakeRuntimes) Delete(v, k string) error                      { delete(f.cached, v+"/"+k); return nil }
-func (f *fakeRuntimes) CacheSize() int64                              { return 7 }
+func (f *fakeRuntimes) RefreshRegistry(ctx context.Context) error     { return nil }
+func (f *fakeRuntimes) ClearCache() (int, error) {
+	n := len(f.cached)
+	f.cached = map[string]bool{}
+	return n, nil
+}
+func (f *fakeRuntimes) CacheSize() int64 { return 7 }
 
 type fakeInstaller struct {
 	mu        sync.Mutex
@@ -839,6 +845,16 @@ func TestRuntimesAndStorage(t *testing.T) {
 	}
 	if l, err := e.svc.ListRuntimes(ctx); err != nil || len(l) != 1 {
 		t.Fatal(err)
+	}
+	if err := e.svc.RefreshRegistry(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.cached[config.DefaultRuntimeVersion+"/linux-amd64"] = true
+	if n, err := e.svc.ClearRuntimeCache(ctx); err != nil || n != 1 {
+		t.Fatalf("clear cache: %d %v", n, err)
+	}
+	if len(e.rt.cached) != 0 {
+		t.Fatalf("cache not empty: %v", e.rt.cached)
 	}
 	e.rt.cached[config.DefaultRuntimeVersion+"/linux-amd64"] = true
 	p := e.project(t)

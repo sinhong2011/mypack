@@ -30,6 +30,8 @@ type Runtimes interface {
 	Ensure(ctx context.Context, version, key string, progress func(done, total int64)) (string, error)
 	Verify(ctx context.Context, version, key string) error
 	Delete(version, key string) error
+	RefreshRegistry(ctx context.Context) error
+	ClearCache() (int, error)
 	CacheSize() int64
 }
 

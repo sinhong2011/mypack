@@ -84,6 +84,20 @@ func shownRuntimes(all []domain.RuntimeInfo, current string) []domain.RuntimeInf
 	return out
 }
 
+// runtimesToolbar holds Refresh registry, as Discover holds its catalog refresh.
+func (a *App) runtimesToolbar() {
+	if a.rtBusy["@refresh"] != "" {
+		ui.Box().Key("refresh").Style(style.Width(design.ToolbarControl), style.Height(design.ToolbarControl), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
+			Role(ui.RoleProgress).Label(T("runtimes.refreshing")).Children(func() {
+			kit.Spinner(16, design.Of().TextSecondary)
+		})
+		return
+	}
+	kit.ToolbarIcon(icons.Refresh, T("runtimes.refresh")).Key("refresh").OnClick(func() {
+		a.runtimePageAction("refresh")
+	})
+}
+
 func (a *App) runtimesView() {
 	ldFill := style.LightDark(design.Light.Fill, design.Dark.Fill)
 	ldTextTert := style.LightDark(design.Light.TextTertiary, design.Dark.TextTertiary)
@@ -130,6 +144,12 @@ func (a *App) runtimesView() {
 				}
 			})
 			kit.Caption(T("runtimes.storage.note"))
+			ui.Row().Style(style.Gap(8), style.Padding(4, 0, 0, 0)).Children(func() {
+				clearBusy := a.rtBusy["@clear"] != ""
+				kit.Button(T("runtimes.clearCache"), kit.ButtonOpts{Size: design.ControlSM, Variant: kit.Ghost, Icon: icons.Trash, Loading: clearBusy, Disabled: clearBusy || a.rtBusy["@refresh"] != ""}).Key("clear-cache").OnClick(func() {
+					a.runtimePageAction("clear")
+				})
+			})
 		})
 
 		// Runtime table.
@@ -250,6 +270,44 @@ func (a *App) runtimeAction(rt domain.RuntimeInfo, what string) {
 			a.toastErr(err)
 		} else if what == "verify" {
 			a.toast(T("runtimes.verifiedToast"), "", 1)
+		}
+		a.reload("runtimes", "storage")
+	})
+}
+
+// runtimePageAction runs Refresh registry or Clear runtime cache for the page.
+func (a *App) runtimePageAction(what string) {
+	key := "@" + what
+	if what == "refresh" {
+		key = "@refresh"
+	} else {
+		key = "@clear"
+	}
+	if a.rtBusy["@refresh"] != "" || a.rtBusy["@clear"] != "" {
+		return
+	}
+	a.rtBusy[key] = what
+	a.bump()
+	var removed int
+	a.do(func(ctx context.Context) error {
+		switch what {
+		case "refresh":
+			return a.svc.RefreshRegistry(ctx)
+		default:
+			n, err := a.svc.ClearRuntimeCache(ctx)
+			removed = n
+			return err
+		}
+	}, func(err error) {
+		delete(a.rtBusy, key)
+		if err != nil {
+			a.toastErr(err)
+		} else if what == "refresh" {
+			a.toast(T("runtimes.refresh.toast"), "", 1)
+		} else if removed == 0 {
+			a.toast(T("runtimes.clearCache.empty"), "", 1)
+		} else {
+			a.toast(T("runtimes.clearCache.toast", "n", removed), "", 1)
 		}
 		a.reload("runtimes", "storage")
 	})

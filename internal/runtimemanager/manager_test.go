@@ -476,3 +476,33 @@ func TestTrustKeySources(t *testing.T) {
 		t.Fatalf("got %d keys", len(TrustedKeys()))
 	}
 }
+
+func TestClearCacheKeepsRegistry(t *testing.T) {
+	reg, m := newReg(t, testregistry.Options{Keys: []string{"darwin-arm64", "linux-amd64"}})
+	_ = reg
+	if _, err := m.Ensure(context.Background(), "1.0.0", "darwin-arm64", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Ensure(context.Background(), "1.0.0", "linux-amd64", nil); err != nil {
+		t.Fatal(err)
+	}
+	n, err := m.ClearCache()
+	if err != nil || n != 2 {
+		t.Fatalf("clear: %d %v", n, err)
+	}
+	list, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("registry list lost: %+v", list)
+	}
+	for _, ri := range list {
+		if ri.Cached {
+			t.Fatalf("still cached: %+v", ri)
+		}
+	}
+	if n, err := m.ClearCache(); err != nil || n != 0 {
+		t.Fatalf("second clear: %d %v", n, err)
+	}
+}

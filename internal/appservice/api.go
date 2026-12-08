@@ -122,6 +122,12 @@ type Service interface {
 	DownloadRuntime(ctx context.Context, version, key string, progress func(done, total int64)) (domain.RuntimeInfo, error)
 	VerifyRuntime(ctx context.Context, version, key string) error
 	DeleteRuntime(ctx context.Context, version, key string) error
+	// RefreshRegistry force-fetches the signed registry so ListRuntimes can
+	// show newly published runtimes. ListRuntimes alone does not contact the network.
+	RefreshRegistry(ctx context.Context) error
+	// ClearRuntimeCache deletes every downloaded runtime binary from the cache.
+	// The cached registry manifest is kept.
+	ClearRuntimeCache(ctx context.Context) (removed int, err error)
 
 	// ---- Platform helpers ----------------------------------------------
 
