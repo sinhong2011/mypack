@@ -1,0 +1,50 @@
+# Temporary one-off: resubmit the fixed mypack 0.6.0 Chocolatey package.
+# Renders the nuspec with the scripts/packages.sh on main against the v0.6.0
+# release installers, packs it with choco and pushes it to push.chocolatey.org.
+# Delete this workflow (and its branch) once the resubmit is done.
+name: Chocolatey resubmit 0.6.0
+
+on:
+  push:
+    branches: [chore/choco-resubmit-0.6.0]
+
+permissions:
+  contents: read
+
+jobs:
+  pack-and-push:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the v0.6.0 installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release download v0.6.0 --dir release --pattern '*.dmg' --pattern '*-setup-*.exe' --pattern '*.deb' --pattern '*.rpm'
+      - name: Write the manifests for 0.6.0
+        shell: bash
+        run: bash scripts/packages.sh render 0.6.0 release packages
+      - name: Check the fixed nuspec
+        shell: bash
+        run: |
+          n=packages/chocolatey/mypack.nuspec
+          grep -q '<iconUrl>https://cdn.jsdelivr.net/gh/sinhong2011/mypack@v0.6.0/assets/AppIcon-1024.png</iconUrl>' "$n"
+          if grep -q raw.githubusercontent.com "$n"; then echo "raw.githubusercontent.com still in nuspec"; exit 1; fi
+          grep -q '<copyright>Copyright (c) 2026 MyPack contributors</copyright>' "$n"
+          grep -q '<packageSourceUrl>https://github.com/sinhong2011/mypack</packageSourceUrl>' "$n"
+          grep -q '<version>0.6.0</version>' "$n"
+          cat "$n"
+          cat packages/chocolatey/tools/chocolateyinstall.ps1
+      - name: Pack and push
+        if: env.CHOCOLATEY_API_KEY != ''
+        shell: pwsh
+        run: |
+          choco pack packages/chocolatey/mypack.nuspec --outputdirectory .
+          choco push "mypack.0.6.0.nupkg" --source https://push.chocolatey.org/ --api-key "$env:CHOCOLATEY_API_KEY"
+      - name: Fail when the key is missing
+        if: env.CHOCOLATEY_API_KEY == ''
+        shell: bash
+        run: echo '::error::CHOCOLATEY_API_KEY is not set' && exit 1
