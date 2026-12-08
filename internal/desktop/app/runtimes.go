@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -83,79 +84,79 @@ func shownRuntimes(all []domain.RuntimeInfo, current string) []domain.RuntimeInf
 	return out
 }
 
-func (a *App) runtimesView(c *ui.Context) {
-	p := design.Of(c)
-	page(c, func() {
-		kit.Secondary(c, T("runtimes.intro")).LineHeight(1.45)
+func (a *App) runtimesView() {
+	ldFill := style.LightDark(design.Light.Fill, design.Dark.Fill)
+	ldTextTert := style.LightDark(design.Light.TextTertiary, design.Dark.TextTertiary)
+	page(func() {
+		kit.Secondary(T("runtimes.intro")).Style(style.LineHeight(1.45))
 
 		// Storage, as macOS's Storage settings: a total over a segmented bar.
 		st := a.storage
 		total := st.RuntimeCache + st.Artifacts + st.Profiles
-		kit.Card(c).Padding(18, 20).Gap(14).Children(func() {
-			ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-				kit.Heading(c, T("runtimes.storage"))
-				ui.Spacer(c)
-				ui.Text(c, bytesLabel(total)).FontSize(design.FontTitle1).FontWeight(design.WeightBold).TextColor(p.Text).FontFeatures("tnum")
+		kit.Card().Style(style.Padding(18, 20), style.Gap(14)).Children(func() {
+			ui.Row().Style(style.Align(style.Baseline), style.Gap(8)).Children(func() {
+				kit.Heading(T("runtimes.storage"))
+				ui.Spacer()
+				ui.Text(bytesLabel(total)).Style(style.FontSize(design.FontTitle1), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.FontFeatures("tnum"))
 			})
 			cols := []struct {
 				label string
 				n     int64
-				color ui.Color
+				color style.Color
 			}{
-				{T("runtimes.storage.runtimes"), st.RuntimeCache, p.Accent},
+				{T("runtimes.storage.runtimes"), st.RuntimeCache, ldAccent},
 				{T("runtimes.storage.builds"), st.Artifacts, design.Blue[3]},
 				// A third step of the brand ramp, never grey: grey reads as
 				// the empty track, so the bar looked unfilled.
 				{T("runtimes.storage.data"), st.Profiles, design.Blue[9]},
 			}
-			ui.Row(c).Height(16).Radius(8).Clip().Background(p.Fill).Gap(2).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Style(style.Height(16), style.Radius(8), style.Overflow(style.Clip), style.Background(ldFill), style.Gap(2), style.Align(style.Stretch)).Children(func() {
 				for i, s := range cols {
 					if total > 0 && s.n > 0 {
-						ui.Box(c.Key(i)).Grow(float32(s.n) / float32(total) * 100).Basis(0).
-							Background(s.color)
+						ui.Box().Key(i).Style(style.Grow(float32(s.n)/float32(total)*100), style.Basis(0), style.Background(s.color))
 					}
 				}
 				if total == 0 {
-					ui.Box(c).Grow(1)
+					ui.Box().Style(style.Grow(1))
 				}
 			})
-			ui.Row(c).Gap(24).Wrap().Children(func() {
+			ui.Row().Style(style.Gap(24), style.Wrap(true)).Children(func() {
 				for i, s := range cols {
-					ui.Row(c.Key(i)).Gap(7).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(9, 9).Radius(4.5).Background(s.color)
-						ui.Text(c, s.label).FontSize(design.FontSmall).TextColor(p.TextSecondary)
-						ui.Text(c, bytesLabel(s.n)).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(p.Text).FontFeatures("tnum")
+					ui.Row().Key(i).Style(style.Gap(7), style.Align(style.Center)).Children(func() {
+						ui.Box().Style(style.Width(9), style.Height(9), style.Radius(4.5), style.Background(s.color))
+						ui.Text(s.label).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec))
+						ui.Text(bytesLabel(s.n)).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText), style.FontFeatures("tnum"))
 					})
 				}
 			})
-			kit.Caption(c, T("runtimes.storage.note"))
+			kit.Caption(T("runtimes.storage.note"))
 		})
 
 		// Runtime table.
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 4).Children(func() {
-				ui.Text(c, T("runtimes.table")).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text).Role(ui.RoleHeading)
-				ui.Spacer(c)
-				kit.Glyph(c, icons.Folder, 12, p.TextTertiary)
-				kit.Mono(c, a.runtimeCacheDir()).FontSize(design.FontCaption).SingleLine()
+		ui.Column().Style(style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Padding(0, 4)).Children(func() {
+				ui.Text(T("runtimes.table")).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText)).Role(ui.RoleHeading)
+				ui.Spacer()
+				kit.Glyph(icons.Folder, 12, ldTextTert)
+				kit.Mono(a.runtimeCacheDir()).Style(style.FontSize(design.FontCaption), style.SingleLine(true))
 			})
-			design.Well(c, ui.Column(c).Radius(design.RadiusCard).Clip()).Role(ui.RoleTable).Label(T("runtimes.table")).Children(func() {
-				kit.TableHeader(c, []kit.TableColumn{
+			design.Well(ui.Column().Style(style.Radius(design.RadiusCard), style.Overflow(style.Clip))).Role(ui.RoleTable).Label(T("runtimes.table")).Children(func() {
+				kit.TableHeader([]kit.TableColumn{
 					{Title: T("runtimes.col.platform")}, {Title: T("runtimes.col.version"), Width: 64},
 					{Title: T("runtimes.col.size"), Width: 76, End: true}, {Title: T("runtimes.col.status"), Width: 130},
 					{Title: T("runtimes.col.lastUsed"), Width: 104}, {Width: 150},
 				}, 14)
 				for i, rt := range shownRuntimes(a.runtimes, config.DefaultRuntimeVersion) {
-					a.runtimeRow(c.Key(rt.Key+rt.Version), rt, i)
+					a.runtimeRow(rt, i)
 				}
 			})
-			kit.Footnote(c, T("runtimes.source", "url", a.settings.RegistryURL)).Padding(0, 4)
+			kit.Footnote(T("runtimes.source", "url", a.settings.RegistryURL)).Style(style.Padding(0, 4))
 		})
 	})
 }
 
-func (a *App) runtimeRow(c *ui.Context, rt domain.RuntimeInfo, i int) {
-	p := design.Of(c)
+func (a *App) runtimeRow(rt domain.RuntimeInfo, i int) {
+	ldAccentText := style.LightDark(design.Light.AccentText, design.Dark.AccentText)
 	key := rt.Version + "/" + rt.Key
 	busy := a.rtBusy[key]
 	parts := strings.SplitN(rt.Key, "-", 2)
@@ -163,62 +164,62 @@ func (a *App) runtimeRow(c *ui.Context, rt domain.RuntimeInfo, i int) {
 	if len(parts) > 1 {
 		arch = parts[1]
 	}
-	row := ui.Row(c).MinHeight(design.Row).PaddingX(14).Gap(12).AlignItems(ui.Center).Role(ui.RoleRow)
-	kit.TableRowBG(c, row, i, false, false)
+	row := ui.Row().Key(key).Style(style.MinHeight(design.Row), style.Padding(0, 14, 0, 14), style.Gap(12), style.Align(style.Center)).Role(ui.RoleRow)
+	kit.TableRowBG(row, i, false)
 	row.Children(func() {
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(10), style.Align(style.Center)).Children(func() {
 			icon := icons.Monitor
 			if osName == "darwin" {
 				icon = icons.Laptop
 			}
-			kit.Glyph(c, icon, 17, p.TextSecondary)
-			ui.Column(c).Gap(0).MinWidth(0).Children(func() {
-				ui.Text(c, osLabel(osName)+" · "+archLabel(osName, arch)).FontSize(design.FontBody).TextColor(p.Text).SingleLine()
+			kit.Glyph(icon, 17, ldTextSec)
+			ui.Column().Style(style.Gap(0), style.MinWidth(0)).Children(func() {
+				ui.Text(osLabel(osName)+" · "+archLabel(osName, arch)).Style(style.FontSize(design.FontBody), style.TextColor(ldText), style.SingleLine(true))
 				if osName == a.host.OS && arch == a.host.Arch {
-					ui.Text(c, T("runtimes.thisDevice")).FontSize(design.FontCaption).TextColor(p.AccentText)
+					ui.Text(T("runtimes.thisDevice")).Style(style.FontSize(design.FontCaption), style.TextColor(ldAccentText))
 				}
 			})
 		})
-		ui.Text(c, rt.Version).FontSize(design.FontSmall).TextColor(p.TextSecondary).Width(64).Shrink(0).FontFeatures("tnum")
+		ui.Text(rt.Version).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.Width(64), style.NoShrink(true), style.FontFeatures("tnum"))
 		size := bytesLabel(rt.Size)
 		if rt.Cached && rt.CacheSize > 0 {
 			size = bytesLabel(rt.CacheSize)
 		}
-		ui.Text(c, size).FontSize(design.FontSmall).TextColor(p.TextSecondary).Width(76).Shrink(0).TextAlign(ui.End).FontFeatures("tnum")
-		ui.Row(c).Width(130).Shrink(0).Children(func() {
+		ui.Text(size).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.Width(76), style.NoShrink(true), style.TextAlign(style.End), style.FontFeatures("tnum"))
+		ui.Row().Style(style.Width(130), style.NoShrink(true)).Children(func() {
 			switch {
 			case busy == "download":
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					kit.Caption(c, fmt.Sprintf("%s %d%%", T("runtimes.downloading"), int(a.rtProg[key]*100)))
-					kit.ProgressBar(c, a.rtProg[key])
+				ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+					kit.Caption(fmt.Sprintf("%s %d%%", T("runtimes.downloading"), int(a.rtProg[key]*100)))
+					kit.ProgressBar(a.rtProg[key])
 				})
 			case rt.Cached && rt.Verified:
-				kit.StatusDot(c, T("runtimes.verified"), kit.ToneSuccess)
+				kit.StatusDot(T("runtimes.verified"), kit.ToneSuccess)
 			case rt.Cached:
-				kit.StatusDot(c, T("runtimes.cached"), kit.ToneWarning)
+				kit.StatusDot(T("runtimes.cached"), kit.ToneWarning)
 			default:
-				kit.StatusDot(c, T("runtimes.notDownloaded"), kit.ToneNeutral)
+				kit.StatusDot(T("runtimes.notDownloaded"), kit.ToneNeutral)
 			}
 		})
 		last := "—"
 		if !rt.LastUsed.IsZero() {
 			last = ago(rt.LastUsed)
 		}
-		ui.Text(c, last).FontSize(design.FontSmall).TextColor(p.TextSecondary).Width(104).Shrink(0).SingleLine()
-		ui.Row(c).Width(150).Shrink(0).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		ui.Text(last).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.Width(104), style.NoShrink(true), style.SingleLine(true))
+		ui.Row().Style(style.Width(150), style.NoShrink(true), style.Gap(6), style.Justify(style.End), style.Align(style.Center)).Children(func() {
 			if !rt.Cached {
-				if kit.Button(c.Key("dl"), T("action.download"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Download, Loading: busy != ""}).Clicked() {
+				kit.Button(T("action.download"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Download, Loading: busy != ""}).Key("dl").OnClick(func() {
 					a.runtimeAction(rt, "download")
-				}
+				})
 				return
 			}
-			if kit.Button(c.Key("v"), T("action.verify"), kit.ButtonOpts{Size: design.ControlSM, Loading: busy == "verify", Disabled: busy != ""}).Clicked() {
+			kit.Button(T("action.verify"), kit.ButtonOpts{Size: design.ControlSM, Loading: busy == "verify", Disabled: busy != ""}).Key("v").OnClick(func() {
 				a.runtimeAction(rt, "verify")
-			}
-			if kit.Button(c.Key("d"), "", kit.ButtonOpts{Size: design.ControlSM, Variant: kit.Ghost, Icon: icons.Trash,
-				Tooltip: T("action.delete"), Disabled: busy != ""}).Label(T("action.delete")).Clicked() {
+			})
+			kit.Button("", kit.ButtonOpts{Size: design.ControlSM, Variant: kit.Ghost, Icon: icons.Trash,
+				Tooltip: T("action.delete"), Disabled: busy != ""}).Key("d").Label(T("action.delete")).OnClick(func() {
 				a.runtimeAction(rt, "delete")
-			}
+			})
 		})
 	})
 }
@@ -227,13 +228,14 @@ func (a *App) runtimeAction(rt domain.RuntimeInfo, what string) {
 	key := rt.Version + "/" + rt.Key
 	a.rtBusy[key] = what
 	a.rtProg[key] = 0
+	a.bump()
 	a.do(func(ctx context.Context) error {
 		switch what {
 		case "download":
 			_, err := a.svc.DownloadRuntime(ctx, rt.Version, rt.Key, func(done, total int64) {
-				if total > 0 {
+				if total > 0 && a.win != nil {
 					f := float64(done) / float64(total)
-					a.win.Update(func() { a.rtProg[key] = f })
+					a.win.Update(func() { a.rtProg[key] = f; a.bump() })
 				}
 			})
 			return err

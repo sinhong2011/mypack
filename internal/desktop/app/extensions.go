@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/catalog"
@@ -37,9 +38,11 @@ type extState struct {
 	detail    extDetail
 	edit      extEditor
 	query     string // the page's search
-	tab       int    // 0 installed, 1 hub
-	tabDir    int    // the side the last tab change came from
-	adding    bool   // the Add Extension sheet
+	querySig  *ui.Signal[string]
+	tab       int             // 0 installed, 1 hub
+	tabSig    *ui.Signal[int] // tab, followed by the tab body alone
+	tabDir    int             // the side the last tab change came from
+	adding    bool            // the Add Extension sheet
 }
 
 // extReview is the sheet shown before anything is installed.
@@ -67,7 +70,7 @@ func (a *App) loadExtensions() {
 		if a.win == nil {
 			return
 		}
-		a.win.Update(func() { a.ext.hub = s.Scripts })
+		a.win.Update(func() { a.ext.hub = s.Scripts; a.bump() })
 	}()
 }
 
@@ -125,6 +128,7 @@ func (a *App) setExtBusy(key string, on bool) {
 // fetchForReview downloads a script and opens the review sheet.
 func (a *App) fetchForReview(key, rawURL, sha string, reviewed bool) {
 	a.setExtBusy(key, true)
+	a.bump()
 	go func() {
 		b, _, err := userscript.HTTPFetcher(nil)(context.Background(), rawURL)
 		if a.win == nil {
@@ -137,9 +141,11 @@ func (a *App) fetchForReview(key, rawURL, sha string, reviewed bool) {
 			}
 			if err != nil {
 				a.toast(T("ext.fetch.failed"), err.Error(), 2)
+				a.bump()
 				return
 			}
 			a.openReview(b, rawURL, sha, reviewed)
+			a.bump()
 		})
 	}()
 }
@@ -173,6 +179,7 @@ func (a *App) chooseScriptFile() {
 				return
 			}
 			a.openReview(b, "", "", false)
+			a.bump()
 		})
 	}()
 }
@@ -180,6 +187,7 @@ func (a *App) chooseScriptFile() {
 func (a *App) installReviewed() {
 	r := &a.ext.review
 	r.busy, r.err = true, ""
+	a.bump()
 	src, sourceURL, sha := r.src, r.sourceURL, r.sha
 	go func() {
 		e, _, err := a.extStore().Install(context.Background(), src, userscript.InstallOptions{SourceURL: sourceURL, SHA256: sha})
@@ -195,11 +203,13 @@ func (a *App) installReviewed() {
 				} else {
 					r.err = err.Error()
 				}
+				a.bump()
 				return
 			}
 			r.open = false
 			a.reloadInstalledExtensions()
 			a.toast(T("ext.installed.toast", "name", e.Name), T("ext.restartHint"), 1)
+			a.bump()
 		})
 	}()
 }
@@ -209,6 +219,7 @@ func (a *App) setExtEnabled(id string, on bool) {
 		a.toastErr(err)
 	}
 	a.reloadInstalledExtensions()
+	a.bump()
 }
 
 func (a *App) removeExtension(e userscript.Entry) {
@@ -218,6 +229,7 @@ func (a *App) removeExtension(e userscript.Entry) {
 	}
 	a.reloadInstalledExtensions()
 	a.toast(T("ext.removed.toast", "name", e.Name), T("ext.restartHint"), 0)
+	a.bump()
 }
 
 // updateExtension fetches the script again and reviews the new version. A
@@ -244,32 +256,39 @@ func sitesLabel(sites []string) string {
 }
 
 // extReviewSheet says what a script will do before it is installed.
-func (a *App) extReviewSheet(c *ui.Context) {
+func (a *App) extReviewSheet() {
 	r := &a.ext.review
 	if !r.open {
 		return
 	}
-	p := design.Of(c)
+	p := design.Of()
 	m := r.meta
-	kit.Sheet(c.Key("ext-review"), &r.open, 500, func() {
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && r.open {
+			r.open = false
+			a.bump()
+		}
+	})
+	kit.Sheet(open, 500, func() {
 		title := T("ext.review.title", "name", m.Name)
 		if r.update {
 			title = T("ext.review.updateTitle", "name", m.Name)
 		}
-		kit.SheetHeader(c, title, func() { kit.Placeholder(c, m.Name, 32) })
-		ui.Column(c).Gap(12).Children(func() {
+		kit.SheetHeader(title, func() { kit.Placeholder(m.Name, 32) })
+		ui.Column().Style(style.Gap(12)).Children(func() {
 			if m.Description != "" {
-				kit.SheetBody(c, m.Description)
+				kit.SheetBody(m.Description)
 			}
 			if r.update {
 				if e := a.installedByID(m.ID()); e != nil && e.Edited {
-					kit.Note(c, icons.Warning, T("ext.review.replacesEdits"), kit.ToneWarning)
+					kit.Note(icons.Warning, T("ext.review.replacesEdits"), kit.ToneWarning)
 				}
 			}
 			if r.reviewed {
-				kit.Note(c, icons.Shield, T("ext.review.reviewed"), kit.ToneSuccess)
+				kit.Note(icons.Shield, T("ext.review.reviewed"), kit.ToneSuccess)
 			} else {
-				kit.Note(c, icons.Warning, T("ext.review.unreviewed"), kit.ToneWarning)
+				kit.Note(icons.Warning, T("ext.review.unreviewed"), kit.ToneWarning)
 			}
 			rows := [][2]string{{T("ext.review.runsOn"), sitesLabel(m.Sites())}}
 			if m.Version != "" {
@@ -306,22 +325,22 @@ func (a *App) extReviewSheet(c *ui.Context) {
 			if r.sourceURL != "" {
 				rows = append(rows, [2]string{T("ext.review.source"), r.sourceURL})
 			}
-			kit.KeyValues(c, rows, nil)
-			ui.Text(c, T("ext.review.pageAccess")).FontSize(design.FontCaption).TextColor(p.TextSecondary).LineHeight(1.4)
+			kit.KeyValues(rows, nil)
+			ui.Text(T("ext.review.pageAccess")).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.LineHeight(1.4))
 			if r.err != "" {
-				kit.Note(c, icons.Error, r.err, kit.ToneDanger)
+				kit.Note(icons.Error, r.err, kit.ToneDanger)
 			}
 			action := T("ext.install")
 			if r.update {
 				action = T("ext.update")
 			}
-			ok, cancel := kit.SheetFooter(c, T("common.cancel"), action, kit.Primary, r.busy, false)
-			if cancel {
+			kit.SheetFooter(T("common.cancel"), action, kit.Primary, r.busy, false, func() {
 				r.open = false
-			}
-			if ok {
+				open.Set(false)
+				a.bump()
+			}, func() {
 				a.installReviewed()
-			}
+			})
 		})
 	})
 }

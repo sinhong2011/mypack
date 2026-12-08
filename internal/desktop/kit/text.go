@@ -11,77 +11,80 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
 )
 
+var (
+	ldText          = style.LightDark(design.Light.Text, design.Dark.Text)
+	ldTextSecondary = style.LightDark(design.Light.TextSecondary, design.Dark.TextSecondary)
+	ldTextTertiary  = style.LightDark(design.Light.TextTertiary, design.Dark.TextTertiary)
+)
+
 // LargeTitle is the Display style (28 bold, tight tracking).
-func LargeTitle(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontDisplay).FontWeight(design.WeightBold).TextColor(design.Of(c).Text).
-		LetterSpacing(design.TrackDisplay).Role(ui.RoleHeading)
+func LargeTitle(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontDisplay), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackDisplay)).Role(ui.RoleHeading)
 }
 
 // Eyebrow is a small uppercase label over a section (10 semibold, open
 // tracking), as editorial layouts set them.
-func Eyebrow(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, strings.ToUpper(s)).FontSize(design.FontMicro + 0.5).FontWeight(design.WeightSemibold).
-		TextColor(design.Of(c).TextTertiary).LetterSpacing(design.TrackEyebrow).Role(ui.RoleHeading)
+func Eyebrow(s string) ui.Element {
+	return ui.Text(strings.ToUpper(s)).Style(style.FontSize(design.FontMicro+0.5), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldTextTertiary), style.LetterSpacing(design.TrackEyebrow)).Role(ui.RoleHeading)
 }
 
 // PageTitle is the Title style (20 semibold).
-func PageTitle(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontTitle1).FontWeight(design.WeightSemibold).TextColor(design.Of(c).Text).
-		LetterSpacing(design.TrackTitle).Role(ui.RoleHeading)
+func PageTitle(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontTitle1), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText), style.LetterSpacing(design.TrackTitle)).Role(ui.RoleHeading)
 }
 
 // Heading is a section heading (15 semibold).
-func Heading(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontTitle3).FontWeight(design.WeightSemibold).TextColor(design.Of(c).Text).Role(ui.RoleHeading)
+func Heading(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText)).Role(ui.RoleHeading)
 }
 
 // Headline is the Headline style (13 semibold).
-func Headline(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(design.Of(c).Text)
+func Headline(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText))
 }
 
 // Body is primary body text.
-func Body(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontBody).TextColor(design.Of(c).Text)
+func Body(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontBody), style.TextColor(ldText))
 }
 
 // Secondary is secondary-label body text.
-func Secondary(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontBody).TextColor(design.Of(c).TextSecondary)
+func Secondary(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontBody), style.TextColor(ldTextSecondary))
 }
 
 // Caption is small secondary text (11).
-func Caption(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontCaption).TextColor(design.Of(c).TextSecondary)
+func Caption(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontCaption), style.TextColor(ldTextSecondary))
 }
 
 // Footnote is 12 pt tertiary text.
-func Footnote(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontSmall).TextColor(design.Of(c).TextTertiary)
+func Footnote(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextTertiary))
 }
 
 // Overline is a section header above grouped content.
-func Overline(c *ui.Context, s string) ui.Element { return Eyebrow(c, s) }
+func Overline(s string) ui.Element { return Eyebrow(s) }
 
 // SectionHeader is a library section title with an optional count.
-func SectionHeader(c *ui.Context, title, count string) ui.Element {
-	p := design.Of(c)
-	return ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-		ui.Text(c, title).FontSize(design.FontTitle2).FontWeight(design.WeightBold).TextColor(p.Text).LetterSpacing(design.TrackTitle).Role(ui.RoleHeading)
+func SectionHeader(title, count string) ui.Element {
+	return ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
+		ui.Text(title).Style(style.FontSize(design.FontTitle2), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackTitle)).Role(ui.RoleHeading)
 		if count != "" {
-			ui.Text(c, count).FontSize(design.FontBody).TextColor(p.TextTertiary).FontFeatures("tnum")
+			ui.Text(count).Style(style.FontSize(design.FontBody), style.TextColor(ldTextTertiary), style.FontFeatures("tnum"))
 		}
 	})
 }
 
 // Mono is monospaced text (paths, hashes, logs).
-func Mono(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).Font(MonoFont).FontSize(design.FontSmall).TextColor(design.Of(c).TextSecondary)
+func Mono(s string) ui.Element {
+	return ui.Text(s).Style(style.Font(MonoFont), style.FontSize(design.FontSmall), style.TextColor(ldTextSecondary))
 }
 
 // MonoFont is the platform's monospaced UI font.

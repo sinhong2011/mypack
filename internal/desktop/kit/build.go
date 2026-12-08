@@ -3,6 +3,7 @@ package kit
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -33,26 +34,32 @@ type LogLine struct {
 	Time, Level, Text string
 }
 
+var (
+	ldWell        = s.LightDark(design.Light.Well, design.Dark.Well)
+	ldGroupBorder = s.LightDark(design.Light.GroupBorder, design.Dark.GroupBorder)
+	ldAccentSoft  = s.LightDark(design.Light.AccentSoft, design.Dark.AccentSoft)
+	ldAlt         = s.LightDark(design.Light.Alt, design.Dark.Alt)
+)
+
 // LogViewer shows structured log lines in a monospaced well.
-func LogViewer(c *ui.Context, lines []LogLine, maxHeight float32) ui.Element {
-	p := design.Of(c)
-	return ui.Scroll(c).MaxHeight(maxHeight).Background(p.Well).Radius(design.RadiusCard).Border(0.5, p.GroupBorder).
+func LogViewer(lines []LogLine, maxHeight float32) ui.Element {
+	return ui.ScrollView().Style(s.MaxHeight(maxHeight), s.Background(ldWell), s.Radius(design.RadiusCard), s.BorderWidth(0.5), s.BorderColor(ldGroupBorder)).
 		Children(func() {
-			ui.Column(c).Padding(10, 14).Gap(3).Selectable().Children(func() {
+			ui.Column().Style(s.Padding(10, 14), s.Gap(3)).Selectable().Children(func() {
 				if len(lines) == 0 {
-					Mono(c, "—")
+					Mono("—")
 				}
 				for i, l := range lines {
-					ui.Row(c.Key(i)).Gap(12).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, l.Time).Font(MonoFont).FontSize(11).TextColor(p.TextTertiary).Shrink(0)
-						col := p.TextSecondary
+					ui.Row().Key(i).Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+						ui.Text(l.Time).Style(s.Font(MonoFont), s.FontSize(11), s.TextColor(ldTextTertiary), s.NoShrink(true))
+						col := ldTextSecondary
 						switch strings.ToLower(l.Level) {
 						case "error":
-							col = p.Danger
+							col = ldDanger
 						case "warn":
-							col = p.Warning
+							col = ldWarning
 						}
-						ui.Text(c, l.Text).Font(MonoFont).FontSize(11).TextColor(col).Grow(1).MinWidth(0)
+						ui.Text(l.Text).Style(s.Font(MonoFont), s.FontSize(11), s.TextColor(col), s.Grow(1), s.MinWidth(0))
 					})
 				}
 			})
@@ -66,26 +73,33 @@ type RuntimeDownloadInfo struct {
 	Size, Source, Cache              string
 	Approve, Cancel                  string
 	Busy                             bool
+	OnApprove, OnCancel              func()
 }
 
 // RuntimeDownloadCard asks once for the runtime download (spec §9C.9).
-// It returns (approve, cancel).
-func RuntimeDownloadCard(c *ui.Context, d RuntimeDownloadInfo) (approve, cancel bool) {
-	p := design.Of(c)
-	Card(c).Padding(22).Gap(16).Children(func() {
-		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				Heading(c, d.Title)
-				ui.Text(c, d.Body).FontSize(design.FontBody).TextColor(p.TextSecondary).LineHeight(1.4)
+func RuntimeDownloadCard(d RuntimeDownloadInfo) {
+	Card().Style(s.Padding(22), s.Gap(16)).Children(func() {
+		ui.Row().Style(s.Gap(14), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				Heading(d.Title)
+				ui.Text(d.Body).Style(s.FontSize(design.FontBody), s.TextColor(ldTextSecondary), s.LineHeight(1.4))
 			})
 		})
-		KeyValues(c, [][2]string{{d.SizeLabel, d.Size}, {d.SourceLabel, d.Source}, {d.CacheLbl, d.Cache}}, map[int]bool{2: true})
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			cancel = Button(c.Key("cancel"), d.Cancel, ButtonOpts{}).Clicked()
-			approve = Button(c.Key("approve"), d.Approve, ButtonOpts{Variant: Primary, Loading: d.Busy, Icon: icons.Download}).Clicked() || (!d.Busy && c.Shortcut(0, ui.KeyEnter))
+		KeyValues([][2]string{{d.SizeLabel, d.Size}, {d.SourceLabel, d.Source}, {d.CacheLbl, d.Cache}}, map[int]bool{2: true})
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			cb := Button(d.Cancel, ButtonOpts{}).Key("cancel")
+			if d.OnCancel != nil {
+				cb.OnClick(d.OnCancel)
+			}
+			ab := Button(d.Approve, ButtonOpts{Variant: Primary, Loading: d.Busy, Icon: icons.Download}).Key("approve")
+			if d.OnApprove != nil {
+				ab.OnClick(d.OnApprove)
+				if !d.Busy {
+					ui.Shortcut(0, ui.KeyEnter, d.OnApprove)
+				}
+			}
 		})
 	})
-	return
 }
 
 // TableColumn is one column of a Table header.
@@ -96,33 +110,34 @@ type TableColumn struct {
 }
 
 // TableHeader draws a Finder-style column header row.
-func TableHeader(c *ui.Context, cols []TableColumn, padX float32) {
-	p := design.Of(c)
-	ui.Row(c).Height(28).PaddingX(padX).Gap(12).AlignItems(ui.Center).Children(func() {
+func TableHeader(cols []TableColumn, padX float32) {
+	ui.Row().Style(s.Height(28), s.Padding(0, padX, 0, padX), s.Gap(12), s.Align(s.Center)).Children(func() {
 		for _, col := range cols {
-			e := ui.Text(c, col.Title).FontSize(design.FontCaption).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary).SingleLine()
+			attrs := []s.Attr{s.FontSize(design.FontCaption), s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(ldTextSecondary), s.SingleLine(true)}
 			if col.Width > 0 {
-				e.Width(col.Width).Shrink(0)
+				attrs = append(attrs, s.Width(col.Width), s.NoShrink(true))
 			} else {
-				e.Grow(1).Basis(0).MinWidth(0)
+				attrs = append(attrs, s.Grow(1), s.Basis(0), s.MinWidth(0))
 			}
 			if col.End {
-				e.TextAlign(ui.End)
+				attrs = append(attrs, s.TextAlign(s.End))
 			}
+			ui.Text(col.Title).Style(attrs...)
 		}
 	})
-	Hairline(c)
+	Hairline()
 }
 
 // TableRowBG gives table row i its alternating fill and hover.
-func TableRowBG(c *ui.Context, row ui.Element, i int, hovered, selected bool) {
-	p := design.Of(c)
-	switch {
-	case selected:
-		row.Background(p.AccentSoft)
-	case hovered:
-		row.Background(p.Hover)
-	case i%2 == 1:
-		row.Background(p.Alt)
+func TableRowBG(row ui.Element, i int, selected bool) {
+	if selected {
+		row.Style(s.Background(ldAccentSoft))
+		return
 	}
+	var attrs []s.Attr
+	if i%2 == 1 {
+		attrs = append(attrs, s.Background(ldAlt))
+	}
+	attrs = append(attrs, s.Hover(s.Background(ldHover)), s.FocusVisible(s.Background(ldHover)))
+	row.Style(attrs...)
 }

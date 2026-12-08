@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/appservice"
@@ -60,47 +61,46 @@ func jobBuildsProject(j domain.BuildJob) bool {
 }
 
 // buildPanel renders the inline build state for a project's watched job.
-func (a *App) buildPanel(c *ui.Context, pr *domain.Project, j *domain.BuildJob) {
-	p := design.Of(c)
+func (a *App) buildPanel(pr *domain.Project, j *domain.BuildJob) {
 	if _, ok := a.logs[j.ID]; !ok {
 		a.logs[j.ID] = nil
 		id := j.ID
 		go func() {
 			lines, err := a.svc.JobLog(context.Background(), id)
 			if err == nil && a.win != nil {
-				a.win.Update(func() { a.logs[id] = lines })
+				a.win.Update(func() { a.logs[id] = lines; a.bump() })
 			}
 		}()
 	}
 	switch j.Status {
 	case domain.JobAwaitingApproval:
-		a.approvalCard(c, j)
+		a.approvalCard(j)
 	case domain.JobSucceeded:
-		a.successPanel(c, pr, j)
+		a.successPanel(pr, j)
 	case domain.JobFailed:
-		a.failurePanel(c, pr, j)
+		a.failurePanel(pr, j)
 	default:
-		ui.Column(c).FillWidth().Gap(0).Margin(8, 0, 0, 0).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(0), style.Margin(8, 0, 0, 0)).Children(func() {
 			running := j.Status == domain.JobRunning || j.Status == domain.JobQueued
-			if !a.magicStageIf(c, pr, j, 280, true) {
-				a.sceneFor(c, pr, j, 280)
+			if !a.magicStageIf(pr, j, 280, true) {
+				a.sceneFor(pr, j, 280)
 			}
 			if j.Status == domain.JobCancelled {
-				ui.Column(c).Gap(4).Margin(8, 0, 0, 0).Children(func() {
-					kit.PageTitle(c, T("build.cancelled.title")).SingleLine()
-					ui.Text(c, T("build.cancelled.sub")).FontSize(design.FontBody).TextColor(p.TextSecondary)
+				ui.Column().Style(style.Gap(4), style.Margin(8, 0, 0, 0)).Children(func() {
+					kit.PageTitle(T("build.cancelled.title")).Style(style.SingleLine(true))
+					ui.Text(T("build.cancelled.sub")).Style(style.FontSize(design.FontBody), style.TextColor(ldTextSec))
 				})
-				ui.Row(c).Margin(16, 0, 0, 0).Children(func() {
-					if kit.Button(c.Key("rebuild"), T("action.buildAgain"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG}).Clicked() {
+				ui.Row().Style(style.Margin(16, 0, 0, 0)).Children(func() {
+					kit.Button(T("action.buildAgain"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG}).Key("rebuild").OnClick(func() {
 						a.startBuild(pr.ID, j.Targets)
-					}
+					})
 				})
 			} else {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Margin(12, 0, 0, 0).Children(func() { a.buildSteps(c, pr, j, false, false) })
+				ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Margin(12, 0, 0, 0)).Children(func() { a.buildSteps(pr, j, false, false) })
 			}
 			_ = running
-			ui.Column(c).FillWidth().Gap(10).Margin(16, 0, 0, 0).Children(func() {
-				a.logDisclosure(c, j.ID)
+			ui.Column().Style(style.Width(style.Fill), style.Gap(10), style.Margin(16, 0, 0, 0)).Children(func() {
+				a.logDisclosure(j.ID)
 			})
 		}).Role(ui.RoleRegion).Label(T("build.progress.region"))
 	}
@@ -116,70 +116,72 @@ func targetsWord(host config.Target, ts []config.Target) string {
 	return T("target.platforms", "count", len(ts))
 }
 
-func (a *App) logDisclosure(c *ui.Context, jobID string) {
-	open := a.logOpen[jobID]
-	kit.Disclosure(c.Key("log"), &open, T("build.viewLog"), "").Margin(0, -8)
-	a.logOpen[jobID] = open
-	if open {
-		a.logView(c, jobID, 240)
-	}
+func (a *App) logDisclosure(jobID string) {
+	open := ui.NewSignal(a.logOpen[jobID])
+	v := open.Peek()
+	kit.Disclosure(&v, T("build.viewLog"), "").Key("log").Style(style.Margin(0, -8)).OnClick(func() {
+		next := !open.Peek()
+		a.logOpen[jobID] = next
+		open.Set(next)
+	})
+	ui.Show(open.Get, func() {
+		a.logView(jobID, 240)
+	})
 }
 
-func (a *App) logView(c *ui.Context, jobID string, h float32) {
+func (a *App) logView(jobID string, h float32) {
 	var lines []kit.LogLine
 	for _, l := range a.logs[jobID] {
 		lines = append(lines, kit.LogLine{Time: l.Time.Format("15:04:05"), Level: l.Level, Text: l.Message})
 	}
-	kit.LogViewer(c, lines, h)
+	kit.LogViewer(lines, h)
 }
 
-func (a *App) approvalCard(c *ui.Context, j *domain.BuildJob) {
+func (a *App) approvalCard(j *domain.BuildJob) {
 	if j.Approval != nil && j.Approval.Kind == "project_build" {
-		a.projectBuildApproval(c, j)
+		a.projectBuildApproval(j)
 		return
 	}
-	a.runtimeApproval(c, j)
+	a.runtimeApproval(j)
 }
 
 // projectBuildApproval asks, once per project, to run the project's own
 // build: one sentence, the exact command, where it runs, one primary
 // action and a quiet Cancel.
-func (a *App) projectBuildApproval(c *ui.Context, j *domain.BuildJob) {
-	p := design.Of(c)
+func (a *App) projectBuildApproval(j *domain.BuildJob) {
+	ldSunken := style.LightDark(design.Light.Sunken, design.Dark.Sunken)
+	ldBorder := style.LightDark(design.Light.Border, design.Dark.Border)
 	ap := j.Approval
 	name := j.Snapshot.App.Name
-	ui.Column(c).FillWidth().Gap(0).Margin(24, 0, 0, 0).Children(func() {
-		kit.PageTitle(c, T("projectBuild.title", "name", name))
-		ui.Text(c, nonEmpty(ap.Detail, T("projectBuild.body"))).FontSize(design.FontBody).TextColor(p.TextSecondary).LineHeight(1.4).Margin(4, 0, 0, 0)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(0), style.Margin(24, 0, 0, 0)).Children(func() {
+		kit.PageTitle(T("projectBuild.title", "name", name))
+		ui.Text(nonEmpty(ap.Detail, T("projectBuild.body"))).Style(style.FontSize(design.FontBody), style.TextColor(ldTextSec), style.LineHeight(1.4), style.Margin(4, 0, 0, 0))
 		// The exact command, as it will run.
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(16, 0, 0, 0).Padding(8, 8, 8, 12).Radius(design.RadiusField).
-			Background(p.Sunken).Border(1, p.Border).Children(func() {
-			kit.Mono(c, ap.Command).Selectable().Grow(1).MinWidth(0)
-			if kit.CopyButton(c.Key("copy"), ap.Command, T("action.copy")) {
-				a.toast(T("common.copied"), "", 1)
-			}
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Margin(16, 0, 0, 0), style.Padding(8, 8, 8, 12), style.Radius(design.RadiusField), style.Background(ldSunken), style.BorderWidth(1), style.BorderColor(ldBorder)).Children(func() {
+			kit.Mono(ap.Command).Style(style.Grow(1), style.MinWidth(0)).Selectable()
+			kit.CopyButton(ap.Command, T("action.copy")).Key("copy")
 		})
 		if ap.Path != "" {
 			path := ap.Path
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
-				ui.Text(c, T("projectBuild.in", "path", shortPath(path))).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine().MinWidth(0).Shrink(1)
-				if kit.Button(c.Key("reveal"), T("action.showInFinder"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Clicked() {
+			ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Margin(8, 0, 0, 0)).Children(func() {
+				ui.Text(T("projectBuild.in", "path", shortPath(path))).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+				kit.Button(T("action.showInFinder"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("reveal").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
 					a.reveal(path)
-				}
+				})
 			})
 			if _, err := os.Stat(filepath.Join(path, "node_modules")); err != nil {
-				ui.Text(c, T("projectBuild.depsFirst")).FontSize(design.FontSmall).TextColor(p.TextSecondary).Margin(2, 0, 0, 0)
+				ui.Text(T("projectBuild.depsFirst")).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.Margin(2, 0, 0, 0))
 			}
 		}
 		id := j.ID
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(18, 0, 0, 0).Children(func() {
-			if kit.Button(c.Key("run"), T("projectBuild.run"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG,
-				Loading: a.dlg.approving == id}).Clicked() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Margin(18, 0, 0, 0)).Children(func() {
+			kit.Button(T("projectBuild.run"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG,
+				Loading: a.dlg.approving == id}).Key("run").OnClick(func() {
 				a.approveJob(id)
-			}
-			if kit.Button(c.Key("cancel"), T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Clicked() {
+			})
+			kit.Button(T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("cancel").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
 				a.cancelJob(id)
-			}
+			})
 		})
 	})
 }
@@ -187,6 +189,7 @@ func (a *App) projectBuildApproval(c *ui.Context, j *domain.BuildJob) {
 // approveJob approves a waiting job and resumes it.
 func (a *App) approveJob(id string) {
 	a.dlg.approving = id
+	a.bump()
 	a.do(func(ctx context.Context) error { return a.svc.ApproveJob(ctx, id, "gui") }, func(err error) {
 		a.dlg.approving = ""
 		a.toastErr(err)
@@ -195,7 +198,7 @@ func (a *App) approveJob(id string) {
 
 // runtimeApproval asks to download a runtime (approval kind
 // "runtime_download").
-func (a *App) runtimeApproval(c *ui.Context, j *domain.BuildJob) {
+func (a *App) runtimeApproval(j *domain.BuildJob) {
 	var size int64
 	var src, cache string
 	for _, t := range j.Targets {
@@ -212,18 +215,15 @@ func (a *App) runtimeApproval(c *ui.Context, j *domain.BuildJob) {
 	if j.Approval != nil && j.Approval.Detail != "" {
 		body = j.Approval.Detail
 	}
-	approve, cancel := kit.RuntimeDownloadCard(c, kit.RuntimeDownloadInfo{
+	id := j.ID
+	kit.RuntimeDownloadCard(kit.RuntimeDownloadInfo{
 		Title: T("runtime.first.title"), Body: body,
 		SizeLabel: T("runtime.first.size"), SourceLabel: T("runtime.first.source"), CacheLbl: T("runtime.first.cache"),
 		Size: bytesLabel(size), Source: src + " · " + T("runtime.first.signed"), Cache: cache,
-		Approve: T("runtime.first.approve"), Cancel: T("common.cancel"), Busy: a.dlg.approving == j.ID,
+		Approve: T("runtime.first.approve"), Cancel: T("common.cancel"), Busy: a.dlg.approving == id,
+		OnApprove: func() { a.approveJob(id) },
+		OnCancel:  func() { a.cancelJob(id) },
 	})
-	if approve {
-		a.approveJob(j.ID)
-	}
-	if cancel {
-		a.cancelJob(j.ID)
-	}
 }
 
 // runtimeCacheDir derives the cache root from any cached runtime's path
@@ -262,34 +262,34 @@ func (a *App) successOf(pr *domain.Project, j *domain.BuildJob) successInfo {
 }
 
 // successExtras are a finished build's warnings and, when asked, its log.
-func (a *App) successExtras(c *ui.Context, j *domain.BuildJob, si successInfo) {
+func (a *App) successExtras(j *domain.BuildJob, si successInfo) {
 	if len(j.Warnings) > 0 {
-		ui.Column(c).FillWidth().Gap(8).Margin(16, 0, 0, 0).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Margin(16, 0, 0, 0)).Children(func() {
 			for i, w := range j.Warnings {
-				kit.Note(c.Key(i), icons.Info, w, kit.ToneWarning)
+				kit.Note(icons.Info, w, kit.ToneWarning).Key(i)
 			}
 		})
 	}
 	if a.logOpen[j.ID] {
-		ui.Column(c).FillWidth().Margin(16, 0, 0, 0).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Margin(16, 0, 0, 0)).Children(func() {
 			if si.art != nil {
-				kit.Mono(c, si.art.Path).SingleLine().Selectable().Margin(0, 0, 8, 0)
+				kit.Mono(si.art.Path).Style(style.SingleLine(true), style.Margin(0, 0, 8, 0)).Selectable()
 			}
-			a.logView(c, j.ID, 220)
+			a.logView(j.ID, 220)
 		})
 	}
 }
 
-func (a *App) successPanel(c *ui.Context, pr *domain.Project, j *domain.BuildJob) {
+func (a *App) successPanel(pr *domain.Project, j *domain.BuildJob) {
 	si := a.successOf(pr, j)
-	ui.Column(c).FillWidth().Padding(8, 0, 8, 0).Gap(16).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(8, 0, 8, 0), style.Gap(16)).Children(func() {
 		// The result is the app, launched (its window springs open); under
 		// it the steps, then the result bar.
-		if !a.magicStageIf(c, pr, j, 260, true) {
-			a.mockup(c, c.Key("launched"), pr.Config, pr.IconPNG, pr.Config.App.Name, 260, true)
+		if !a.magicStageIf(pr, j, 260, true) {
+			a.mockup("launched", pr.Config, pr.IconPNG, pr.Config.App.Name, 260, true)
 		}
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() { a.buildFooter(c, pr, j) })
-		a.successExtras(c, j, si)
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() { a.buildFooter(pr, j) })
+		a.successExtras(j, si)
 	}).Role(ui.RoleRegion).Label(T("build.success.title"))
 }
 
@@ -311,10 +311,10 @@ func agoShort(t time.Time) string {
 
 // failurePanel is a failed build on its project page: the scene (it shook),
 // the result bar in its failed state, then why and what to do.
-func (a *App) failurePanel(c *ui.Context, pr *domain.Project, j *domain.BuildJob) {
-	ui.Column(c).FillWidth().Padding(8, 0, 8, 0).Gap(16).Children(func() {
-		a.mockup(c, c.Key("mockup"), pr.Config, pr.IconPNG, pr.Config.App.Name, 220, false)
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() { a.buildFooter(c, pr, j) })
+func (a *App) failurePanel(pr *domain.Project, j *domain.BuildJob) {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(8, 0, 8, 0), style.Gap(16)).Children(func() {
+		a.mockup("mockup", pr.Config, pr.IconPNG, pr.Config.App.Name, 220, false)
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() { a.buildFooter(pr, j) })
 	}).Role(ui.RoleRegion).Label(T("build.failed.generic"))
 }
 
@@ -484,7 +484,7 @@ func sceneStage(j domain.BuildJob) int {
 
 // sceneFor draws the build scene for job j, remembering when it entered
 // each stage so its motion starts there.
-func (a *App) sceneFor(c *ui.Context, pr *domain.Project, j *domain.BuildJob, h float32) {
+func (a *App) sceneFor(pr *domain.Project, j *domain.BuildJob, h float32) {
 	st := sceneStage(*j)
 	key := j.ID
 	if j.Status == domain.JobFailed || j.Status == domain.JobCancelled {
@@ -501,7 +501,7 @@ func (a *App) sceneFor(c *ui.Context, pr *domain.Project, j *domain.BuildJob, h 
 	}
 	host := addressLabel(pr.Config.App.Source, pr.Config.App.Name)
 	native := func() {
-		kit.BuildScene(c, kit.SceneOpts{Stage: st, StageAt: m.at, Progress: a.statusProgress(*j), Failed: j.Status == domain.JobFailed,
+		kit.BuildScene(kit.SceneOpts{Stage: st, StageAt: m.at, Progress: a.statusProgress(*j), Failed: j.Status == domain.JobFailed,
 			Cancelled: j.Status == domain.JobCancelled, Icon: pr.IconPNG, Name: pr.Config.App.Name, Host: host,
 			Tint: kit.IconTint(pr.IconPNG, pr.Config.App.Name), Height: h})
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -148,7 +149,7 @@ func (a *App) syncHUD() {
 		h.shown = false
 	}
 	if h.win != nil {
-		h.win.Invalidate()
+		a.bump()
 	}
 	// Re-check while something is on (a result expires).
 	if (len(active) > 0 || h.shown) && !h.ticking {
@@ -181,135 +182,225 @@ func (a *App) openHUD() {
 // always the dark raised surface of the result bar, whatever the theme.
 var (
 	hudFill   = design.Dark.Raised
-	hudStroke = ui.RGBA(255, 255, 255, 0.09)
-	hudText   = ui.RGB(255, 255, 255)
-	hudDim    = ui.RGBA(255, 255, 255, 0.55)
+	hudStroke = s.RGBA(255, 255, 255, 0.09)
+	hudText   = s.RGB(255, 255, 255)
+	hudDim    = s.RGBA(255, 255, 255, 0.55)
 )
 
 // hudView draws the pill: collapsed (icon, name, a hairline of progress
 // along its foot) or, on hover, open (stage, %, Cancel); then the result.
 // The pill springs between its sizes while its content cross-fades, so a
 // finished build reads as the same object settling, not a new one.
-func (a *App) hudView(c *ui.Context) {
+func (a *App) hudView() {
+	a.ensureSignals()
+	design.Apply()
+	c := ui.Current()
 	h := &a.hud
-	c.Root().Background(ui.Transparent)
-	j := a.jobByID(h.job)
-	if j == nil {
-		return
-	}
-	pr := a.project(j.ProjectID)
-	name := j.Snapshot.App.Name
-	var icon []byte
-	if pr != nil {
-		icon, name = pr.IconPNG, pr.Config.App.Name
-	}
-	ended := !h.endedAt.IsZero()
-	reduce := c.Preferences().ReduceMotion
-	ui.Row(c).Absolute().Fill().Justify(ui.Center).AlignItems(ui.Start).Padding(6, 0, 0, 0).Children(func() {
-		pill := ui.ButtonBase(c.Key("pill")).Label(name).Column().Gap(6).Cursor(ui.CursorPointer).FocusRing(false).
-			Background(hudFill).Border(1, hudStroke).Clip()
-		pill.Shadow(0, 10, 28, -4, ui.RGBA(0, 0, 0, 0.45))
-		hovered := pill.Hovered()
-		open := hovered || ended
-		w, hh := float32(hudPillW), float32(hudPillH)
-		switch {
-		case ended:
-			w, hh = hudDoneW, hudDoneH
-		case open:
-			// Room for the steps, compact.
-			_, states := a.jobSteps(pr, j)
-			rows := len(states) - foldAt(states, false)
-			if foldAt(states, false) > 0 {
-				rows++
-			}
-			w, hh = hudOpenW, 32+float32(rows)*22+36
+	c.Root().Style(s.Background(s.Transparent))
+
+	hovered := ui.NewSignal(false)
+	nowSig := ui.NewSignal(time.Now())
+	var stopTimer func()
+	ui.Effect(func() {
+		a.rev.Get()
+		if stopTimer != nil {
+			stopTimer()
+			stopTimer = nil
 		}
+		if !h.endedAt.IsZero() && !h.failed {
+			var schedule func()
+			schedule = func() {
+				stopTimer = c.After(33*time.Millisecond, func() {
+					if hovered.Peek() && !h.endedAt.IsZero() && !h.failed {
+						h.mem.endedAt = time.Now()
+					}
+					nowSig.Set(time.Now())
+					if !h.endedAt.IsZero() && !h.failed && h.shown {
+						schedule()
+					}
+				})
+			}
+			schedule()
+		}
+	})
+	ui.OnCleanup(func() {
+		if stopTimer != nil {
+			stopTimer()
+		}
+	})
+
+	ui.Show(func() bool { a.rev.Get(); return a.jobByID(h.job) != nil }, func() {
+		reduce := c.Preferences().ReduceMotion
 		anim := design.SpringHero
 		if reduce {
 			anim = design.Tween(design.MotionBase, design.EaseStd)
 		}
-		pad := float32(14)
-		if ended {
-			pad = 12 // the icon sits as far from the edge as from the top
-		}
-		pill.Width(pill.AnimateTo("w", w, anim)).Height(pill.AnimateTo("h", hh, anim)).Radius(min(hh/2, 28)).
-			Padding(0, 10, 0, pad).Justify(ui.Center)
-		// It drops in from under the menu bar as it appears.
-		pill.Transition(ui.ElementTransition{Animation: &design.SpringPop,
-			Enter: &ui.Motion{Y: -14, Scale: 0.9, Opacity: 0}, Exit: &ui.Motion{Y: -8, Scale: 0.96, Opacity: 0}})
-		// A result waits while the pointer is on it; its countdown starts
-		// again once the pointer leaves.
-		if ended && !h.failed && hovered {
-			h.mem.endedAt = time.Now()
-		}
-		pill.Children(func() {
+		pillSize := func() (float32, float32) {
+			a.rev.Get()
+			hov := hovered.Get()
+			ended := !h.endedAt.IsZero()
+			open := hov || ended
 			if ended {
-				a.hudResult(c, j.ProjectID, icon, name, reduce)
-				if !h.failed {
-					left := 1 - float32(time.Since(h.mem.endedAt))/float32(hudShowFor)
-					ui.Box(c.Key("countdown")).Absolute().Left(0).Bottom(0).Height(2).WidthPercent(max(0, left) * 100).
-						Background(ui.RGBA(255, 255, 255, 0.18)).PassThrough()
-				}
-				return
+				return hudDoneW, hudDoneH
 			}
-			// The progress hairline along its foot.
-			if j.Progress >= 0 {
-				bar := ui.Box(c.Key("bar")).Absolute().Left(0).Bottom(0).Height(2).Background(design.LogoMid).PassThrough()
-				bar.WidthPercent(bar.AnimateTo("p", float32(j.Progress)*100, design.SpringSoft))
-			}
-			ui.Row(c.Key("building")).Gap(8).AlignItems(ui.Center).Transition(hudSwap(0, reduce)).Children(func() {
-				kit.AppIconOpts(c, icon, name, 16, kit.IconOpts{})
-				ui.Text(c, name).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(hudText).SingleLine().Grow(1).MinWidth(0)
-				if n := len(a.activeJobs()); n > 1 {
-					ui.Text(c, "+"+itoa(n-1)).FontSize(design.FontCaption).TextColor(hudDim)
+			if open {
+				if j := a.jobByID(h.job); j != nil {
+					pr := a.project(j.ProjectID)
+					_, states := a.jobSteps(pr, j)
+					rows := len(states) - foldAt(states, false)
+					if foldAt(states, false) > 0 {
+						rows++
+					}
+					return hudOpenW, 32 + float32(rows)*22 + 36
 				}
-				if !open && j.Progress >= 0 {
-					ui.Text(c, itoa(int(j.Progress*100))+"%").FontSize(design.FontCaption).TextColor(hudDim).FontFeatures("tnum")
+			}
+			return hudPillW, hudPillH
+		}
+		wAnim := ui.AnimateTo(func() float32 { w, _ := pillSize(); return w }, anim)
+		hAnim := ui.AnimateTo(func() float32 { _, hh := pillSize(); return hh }, anim)
+
+		ui.Row().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Align(s.Start), s.Padding(6, 0, 0, 0)).Children(func() {
+			pill := ui.ButtonBase().Key("pill").Style(
+				s.Direction(s.Vertical), s.Gap(6), s.Cursor(s.CursorPointer),
+				s.Background(hudFill), s.BorderWidth(1), s.BorderColor(hudStroke), s.Overflow(s.Clip),
+				s.Justify(s.Center),
+				s.Shadow(s.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.45)}),
+				s.Dynamic(func() s.Attr {
+					a.rev.Get()
+					pad := float32(14)
+					if !h.endedAt.IsZero() {
+						pad = 12 // the icon sits as far from the edge as from the top
+					}
+					cw, ch := wAnim.Get(), hAnim.Get()
+					return s.Of(s.Width(cw), s.Height(ch), s.Radius(min(ch/2, 28)), s.Padding(0, 10, 0, pad))
+				}),
+				s.Enter(s.Y(-14), s.Scale(0.9), s.Opacity(0)),
+				s.Exit(s.Y(-8), s.Scale(0.96), s.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: design.SpringPop, Pose: true, Opacity: true}),
+			).FocusRing(false)
+
+			pill.OnHover(func(in bool) {
+				hovered.Set(in)
+				// A result waits while the pointer is on it; its countdown starts
+				// again once the pointer leaves.
+				if in && !h.endedAt.IsZero() && !h.failed {
+					h.mem.endedAt = time.Now()
 				}
 			})
-			if open {
-				ui.Column(c.Key("steps")).Gap(6).Transition(hudSwap(60*time.Millisecond, reduce)).Children(func() {
-					a.buildSteps(c, pr, j, true, true)
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spacer(c)
-						id := j.ID
-						if hudChip(c, "cancel", T("common.cancel"), false) {
-							a.cancelJob(id)
+			pill.OnClick(func() {
+				if j := a.jobByID(h.job); j != nil {
+					a.hudFocus(j.ProjectID)
+				}
+			})
+
+			pill.Children(func() {
+				ui.Show(func() bool { a.rev.Get(); return !h.endedAt.IsZero() }, func() {
+					ui.Dynamic(func() {
+						a.rev.Get()
+						j := a.jobByID(h.job)
+						if j == nil {
+							return
+						}
+						pr := a.project(j.ProjectID)
+						name := j.Snapshot.App.Name
+						var icon []byte
+						if pr != nil {
+							icon, name = pr.IconPNG, pr.Config.App.Name
+						}
+						a.hudResult(j.ProjectID, icon, name, reduce)
+					})
+					ui.Show(func() bool { a.rev.Get(); return !h.failed }, func() {
+						ui.Box().Key("countdown").Style(
+							s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.Height(2),
+							s.Background(s.RGBA(255, 255, 255, 0.18)),
+							s.Dynamic(func() s.Attr {
+								left := 1 - float32(nowSig.Get().Sub(h.mem.endedAt))/float32(hudShowFor)
+								return s.Width(s.Percent(max(0, left) * 100))
+							}),
+						).PassThrough(true)
+					})
+				}, func() {
+					// The progress hairline along its foot.
+					progAnim := ui.AnimateTo(func() float32 {
+						a.rev.Get()
+						if j := a.jobByID(h.job); j != nil && j.Progress >= 0 {
+							return float32(j.Progress) * 100
+						}
+						return 0
+					}, design.SpringSoft)
+					ui.Show(func() bool {
+						a.rev.Get()
+						j := a.jobByID(h.job)
+						return j != nil && j.Progress >= 0
+					}, func() {
+						ui.Box().Key("bar").Style(
+							s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.Height(2),
+							s.Background(design.LogoMid),
+							s.Dynamic(func() s.Attr { return s.Width(s.Percent(progAnim.Get())) }),
+						).PassThrough(true)
+					})
+					ui.Dynamic(func() {
+						a.rev.Get()
+						open := hovered.Get()
+						j := a.jobByID(h.job)
+						if j == nil {
+							return
+						}
+						pr := a.project(j.ProjectID)
+						name := j.Snapshot.App.Name
+						var icon []byte
+						if pr != nil {
+							icon, name = pr.IconPNG, pr.Config.App.Name
+						}
+						ui.Row().Key("building").Style(s.Gap(8), s.Align(s.Center), hudSwap(0, reduce)).Children(func() {
+							kit.AppIconOpts(icon, name, 16, kit.IconOpts{})
+							ui.Text(name).Style(s.FontSize(design.FontSmall), s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(hudText), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							if n := len(a.activeJobs()); n > 1 {
+								ui.Text("+"+itoa(n-1)).Style(s.FontSize(design.FontCaption), s.TextColor(hudDim))
+							}
+							if !open && j.Progress >= 0 {
+								ui.Text(itoa(int(j.Progress*100))+"%").Style(s.FontSize(design.FontCaption), s.TextColor(hudDim), s.FontFeatures("tnum"))
+							}
+						})
+						if open {
+							ui.Column().Key("steps").Style(s.Gap(6), hudSwap(60*time.Millisecond, reduce)).Children(func() {
+								a.buildSteps(pr, j, true, true)
+								ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+									ui.Spacer()
+									id := j.ID
+									hudChip("cancel", T("common.cancel"), false, func() {
+										a.cancelJob(id)
+									})
+								})
+							})
 						}
 					})
 				})
-			}
+			})
 		})
-		if pill.Clicked() {
-			a.hudFocus(j.ProjectID)
-		}
 	})
-	switch {
-	case ended && !h.failed:
-		c.After(33 * time.Millisecond) // the countdown runs smoothly
-	case !ended:
-		c.After(500 * time.Millisecond)
-	}
 }
 
 // hudSwap is how the pill's content comes in and goes: a short rise out
 // of a blur, after delay, so it lands as the pill finishes resizing.
-func hudSwap(delay time.Duration, reduce bool) ui.ElementTransition {
+func hudSwap(delay time.Duration, reduce bool) s.Attr {
 	if reduce {
-		return ui.ElementTransition{Duration: -1}
+		return s.Attr{}
 	}
 	in := design.SpringSoft
 	in.Delay = delay
-	return ui.ElementTransition{Animation: &in,
-		Enter: &ui.Motion{Opacity: 0, Y: 6, Blur: 4}, Exit: &ui.Motion{Opacity: 0, Blur: 4},
-		ExitDuration: 120 * time.Millisecond}
+	return s.Of(
+		s.Enter(s.Opacity(0), s.Y(6), s.Blur(4)),
+		s.Exit(s.Opacity(0), s.Blur(4)),
+		ui.Animate(&ui.Transition{Animation: in, Pose: true, Opacity: true, ExitDuration: 120 * time.Millisecond}),
+	)
 }
 
 // hudResult draws a finished build as one row, in the result bar's
 // language: the app's icon with a check (or a cross) springing onto its
 // corner, the outcome over a quiet second line, a hairline, then the
 // action as a soft chip and a close button.
-func (a *App) hudResult(c *ui.Context, projectID string, icon []byte, name string, reduce bool) {
+func (a *App) hudResult(projectID string, icon []byte, name string, reduce bool) {
 	h := &a.hud
 	title, sub := T("hud.ready", "name", name), T("hud.ready.sub")
 	badge, glyph := design.Dark.Success, icons.Check
@@ -317,74 +408,87 @@ func (a *App) hudResult(c *ui.Context, projectID string, icon []byte, name strin
 		title, sub = T("hud.failed", "name", name), T("hud.failed.sub")
 		badge, glyph = design.Dark.Danger, icons.Close
 	}
-	ui.Row(c.Key("result")).FillWidth().Gap(12).AlignItems(ui.Center).Transition(hudSwap(90*time.Millisecond, reduce)).Children(func() {
+	ui.Row().Key("result").Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), hudSwap(90*time.Millisecond, reduce)).Children(func() {
 		const is, bs = 32, 16
-		ui.Box(c).Size(is, is).Shrink(0).Children(func() {
-			kit.AppIconOpts(c, icon, name, is, kit.IconOpts{})
-			b := ui.Row(c.Key("badge")).Absolute().Right(-5).Bottom(-5).Size(bs, bs).Radius(bs/2).Center().
-				Background(badge).Border(2, hudFill).AccessHidden(true)
+		ui.Box().Style(s.Width(is), s.Height(is), s.NoShrink(true)).Children(func() {
+			kit.AppIconOpts(icon, name, is, kit.IconOpts{})
+			badgeAttrs := []s.Attr{
+				s.Position(s.Absolute), s.Right(-5), s.Bottom(-5),
+				s.Width(bs), s.Height(bs), s.Radius(bs / 2),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Background(badge), s.BorderWidth(2), s.BorderColor(hudFill),
+			}
 			if !reduce {
 				pop := design.SpringPop
 				pop.Delay = 260 * time.Millisecond
-				b.Transition(ui.ElementTransition{Animation: &pop, Enter: &ui.Motion{Scale: 0.2, Opacity: 0}})
+				badgeAttrs = append(badgeAttrs,
+					s.Enter(s.Scale(0.2), s.Opacity(0)),
+					ui.Animate(&ui.Transition{Animation: pop, Pose: true, Opacity: true}),
+				)
 			}
-			b.Children(func() { kit.Glyph(c, glyph, 9, hudText) })
+			ui.Row().Key("badge").Style(badgeAttrs...).AccessHidden(true).Children(func() {
+				kit.Glyph(glyph, 9, hudText)
+			})
 		})
-		ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(hudText).SingleLine()
-			ui.Text(c, sub).FontSize(design.FontCaption).TextColor(hudDim).SingleLine()
+		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(title).Style(s.FontSize(design.FontSmall), s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(hudText), s.SingleLine(true))
+			ui.Text(sub).Style(s.FontSize(design.FontCaption), s.TextColor(hudDim), s.SingleLine(true))
 		})
-		ui.Box(c).Width(1).Height(22).Background(ui.RGBA(255, 255, 255, 0.1)).Shrink(0)
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Box().Style(s.Width(1), s.Height(22), s.Background(s.RGBA(255, 255, 255, 0.1)), s.NoShrink(true))
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if h.failed {
-				if hudChip(c, "view", T("hud.view"), true) {
+				hudChip("view", T("hud.view"), true, func() {
 					a.hudFocus(projectID)
-				}
-			} else if hudChip(c, "open", T("action.open"), true) {
-				if in := a.installFor(projectID); in != nil {
-					a.openInstall(in.ID)
-				} else {
-					a.hudFocus(projectID)
-				}
+				})
+			} else {
+				hudChip("open", T("action.open"), true, func() {
+					if in := a.installFor(projectID); in != nil {
+						a.openInstall(in.ID)
+					} else {
+						a.hudFocus(projectID)
+					}
+				})
 			}
-			x := ui.ButtonBase(c.Key("x")).Label(T("common.close")).Size(30, 30).Radius(15).Center().
-				Cursor(ui.CursorPointer).FocusRing(false).Transition(design.Transition(c))
-			col := hudDim
-			if x.Hovered() {
-				x.Background(ui.RGBA(255, 255, 255, 0.08))
-				col = hudText
-			}
-			x.Children(func() { kit.Glyph(c, icons.Close, 13, col) })
-			if x.Clicked() {
+			x := ui.ButtonBase().Key("x").Label(T("common.close")).Style(
+				s.Width(30), s.Height(30), s.Radius(15),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+				s.TextColor(hudDim),
+				s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08)), s.TextColor(hudText)),
+				design.Transition(),
+			).FocusRing(false)
+			x.Children(func() { ui.Icon(icons.Close).Style(s.FontSize(13), s.NoShrink(true)).AccessHidden(true) })
+			x.OnClick(func() {
 				h.mem.gone = true
 				a.syncHUD()
-			}
+			})
 		})
 	})
 }
 
 // hudChip is the HUD's button: a soft white-on-dark pill, as the result
 // bar's "Open again" chip, filled when it is the main action.
-func hudChip(c *ui.Context, key, label string, main bool) bool {
-	b := ui.ButtonBase(c.Key(key)).Label(label).Row().Height(32).PaddingX(14).Radius(16).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).FocusRing(false).Transition(design.Transition(c))
-	fill := float32(0)
+func hudChip(key, label string, main bool, onClick func()) {
+	base := float32(0)
 	if main {
-		fill = 0.1
+		base = 0.1
 	}
-	switch {
-	case b.Pressed():
-		fill += 0.1
-	case b.Hovered():
-		fill += 0.06
+	attrs := []s.Attr{
+		s.Direction(s.Horizontal), s.Height(32), s.Padding(0, 14, 0, 14),
+		s.Radius(16), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.RGBA(255, 255, 255, base+0.06))),
+		s.Pressed(s.Background(s.RGBA(255, 255, 255, base+0.1))),
+		design.Transition(),
 	}
-	if fill > 0 {
-		b.Background(ui.RGBA(255, 255, 255, fill))
+	if base > 0 {
+		attrs = append(attrs, s.Background(s.RGBA(255, 255, 255, base)))
 	}
+	b := ui.ButtonBase().Key(key).Label(label).Style(attrs...).FocusRing(false)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(design.FontSmall).FontWeight(design.WeightMedium).TextColor(hudText).SingleLine()
+		ui.Text(label).Style(s.FontSize(design.FontSmall), s.FontWeight(s.Weight(design.WeightMedium)), s.TextColor(hudText), s.SingleLine(true))
 	})
-	return b.Clicked()
+	if onClick != nil {
+		b.OnClick(onClick)
+	}
 }
 
 // hudFocus brings MyPack to the front on the build's project.

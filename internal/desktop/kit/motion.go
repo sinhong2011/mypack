@@ -2,8 +2,8 @@ package kit
 
 import (
 	"math"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -16,35 +16,46 @@ import (
 // scenes do the same.
 
 // Reduced reports whether the user asked for reduced motion.
-func Reduced(c *ui.Context) bool { return c.Preferences().ReduceMotion }
+func Reduced() bool { c := ui.Current(); return c.Preferences().ReduceMotion }
 
 // Arrive lets e leave by folding its own space away (a removed row,
 // tile or card), so its neighbours close the gap instead of jumping. It
 // comes in at once: content showing up needs no announcement.
 func Arrive(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.SpringSoft,
-		Exit: &ui.Motion{Scale: 0.96, Collapse: true}})
+	return e.Style(
+		s.Exit(s.Scale(0.96), s.Opacity(0), s.Collapse(true)),
+		ui.Animate(&ui.Transition{Animation: design.SpringSoft, Pose: true, Opacity: true, Size: true}),
+	)
 }
 
 // Roll makes a changing label roll: the new text comes up from below as
 // the old one leaves upward (put it in a clipped slot, keyed by its text).
 func Roll(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.SpringSoft,
-		Enter: &ui.Motion{YPercent: 100}, Exit: &ui.Motion{YPercent: -100}})
+	return e.Style(
+		s.Enter(s.TranslatePercent(0, 100), s.Opacity(0)),
+		s.Exit(s.TranslatePercent(0, -100), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: design.SpringSoft, Pose: true, Opacity: true}),
+	)
 }
 
 // Pop makes e grow in from slightly smaller, as surfaces that open from
 // a point do (menus, popovers, badges).
 func Pop(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.Spring,
-		Enter: &ui.Motion{Scale: 0.92}, Exit: &ui.Motion{Scale: 0.96}})
+	return e.Style(
+		s.Enter(s.Scale(0.92), s.Opacity(0)),
+		s.Exit(s.Scale(0.96), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true, Opacity: true}),
+	)
 }
 
 // Reveal makes e open and close its own height, its content fading, as
 // disclosures and inserted rows do.
 func Reveal(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.SpringSoft,
-		Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}})
+	return e.Style(
+		s.Enter(s.Collapse(true), s.Opacity(0)),
+		s.Exit(s.Collapse(true), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: design.SpringSoft, Size: true, Opacity: true}),
+	)
 }
 
 // Follow moves and resizes e in step with a Reveal opening or closing
@@ -52,7 +63,11 @@ func Reveal(e ui.Element) ui.Element {
 // the containers around it, or they jump to their new place while the
 // disclosure is still on its way.
 func Follow(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.SpringSoft})
+	return e.Style(ui.Animate(&ui.Transition{
+		Animation: design.SpringSoft,
+		Position:  true,
+		Size:      true,
+	}))
 }
 
 // PageSwap is the change between pages (key the element by the page): the
@@ -60,7 +75,10 @@ func Follow(e ui.Element) ui.Element {
 // slides and two pages never overlap.
 func PageSwap(e ui.Element) ui.Element {
 	fade := design.Tween(design.MotionFast, design.EaseStd)
-	return e.Transition(ui.ElementTransition{Animation: &fade, Enter: &ui.Motion{}})
+	return e.Style(
+		s.Enter(s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: fade, Opacity: true}),
+	)
 }
 
 // TabSwap is the change between tabs of a page (key the element by the
@@ -68,51 +86,92 @@ func PageSwap(e ui.Element) ui.Element {
 // dir -1 from the left and 1 from the right, with a touch of blur, and the
 // old content is gone at once, so the two never overlap.
 func TabSwap(e ui.Element, dir int) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.SpringSoft,
-		Enter: &ui.Motion{X: 18 * float32(dir), Blur: 2}})
+	return e.Style(
+		s.Enter(s.X(18*float32(dir)), s.Blur(2), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: design.SpringSoft, Pose: true, Opacity: true}),
+	)
 }
 
-// modalAt is when a sheet, palette or popover was last open.
-var modalAt time.Time
+// modalCount tracks mounted modal surfaces (sheets, palette, popovers).
+var modalCount = ui.NewSignal(0)
 
-// MarkModal notes that a modal surface is open this frame; the canvas
-// behind it blurs in (ModalOpen).
-func MarkModal() { modalAt = time.Now() }
+// MarkModal notes that a modal surface is open while the current component
+// is mounted; the canvas behind it blurs in (ModalOpen).
+func MarkModal() {
+	modalCount.Set(modalCount.Peek() + 1)
+	ui.OnCleanup(func() {
+		modalCount.Update(func(n int) int { return max(0, n-1) })
+	})
+}
 
-var typingAt time.Time
+var typingCount = ui.NewSignal(0)
 
-// MarkTyping records that a text field has the keyboard focus.
-func MarkTyping() { typingAt = time.Now() }
+// TrackTyping marks a text input so Typing reports true while it has focus:
+// Return then belongs to the field, and window-wide Return shortcuts (Open,
+// Retry) leave it alone.
+func TrackTyping(in ui.Element) {
+	focused := false
+	in.OnFocus(func(f bool) {
+		if f == focused {
+			return
+		}
+		focused = f
+		if f {
+			typingCount.Update(func(n int) int { return n + 1 })
+		} else {
+			typingCount.Update(func(n int) int { return max(0, n-1) })
+		}
+	})
+	ui.OnCleanup(func() {
+		if focused {
+			focused = false
+			typingCount.Update(func(n int) int { return max(0, n-1) })
+		}
+	})
+}
 
-// Typing reports whether a text field had the focus a moment ago: Return
-// then belongs to the field, and window-wide Return shortcuts (Open,
-// Retry) must leave it alone.
-func Typing() bool { return time.Since(typingAt) < 150*time.Millisecond }
+// Typing reports whether a text field currently has keyboard focus.
+func Typing() bool { return typingCount.Peek() > 0 }
 
-// ModalOpen reports whether a modal surface was open a moment ago.
-func ModalOpen() bool { return time.Since(modalAt) < 120*time.Millisecond }
+// ModalOpen reports whether any modal surface is currently open (tracks in bindings).
+func ModalOpen() bool { return modalCount.Get() > 0 }
+
+// PressStyle returns the shared hover/press motion attributes: a lift of lift
+// DIPs while hovered and a slight sink while pressed.
+func PressStyle(lift float32) s.Attr {
+	if lift != 0 {
+		return s.Of(
+			s.Hover(s.Y(-lift)),
+			s.Pressed(s.Scale(0.98)),
+			ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true}),
+		)
+	}
+	return s.Of(
+		s.Pressed(s.Scale(0.98)),
+		ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true}),
+	)
+}
 
 // Press gives an element the shared hover/press feedback: a lift of lift
 // DIPs while hovered and a slight sink while pressed.
-func Press(e ui.Element, hovered, pressed bool, lift float32) {
-	pose := ui.Pose{}
-	switch {
-	case pressed:
-		pose.Scale = 0.98
-	case hovered:
-		pose.Y = -lift
-	}
-	e.AnimatePose(pose, design.Spring)
+func Press(e ui.Element, lift float32) ui.Element {
+	return e.Style(PressStyle(lift))
 }
 
 // Lift raises a card while hovered and sinks it while pressed.
-func Lift(e ui.Element, hovered, pressed bool) { Press(e, hovered, pressed, 2) }
+func Lift(e ui.Element) ui.Element { return Press(e, 2) }
 
 // Glide is a shared-element match: an indicator built inside whichever
 // item is current, with the same Glide, slides from the old item to the
 // new one instead of jumping.
 func Glide(e ui.Element, group any) ui.Element {
-	return e.Transition(ui.ElementTransition{Animation: &design.Spring, Match: group, Colors: true})
+	return e.Style(ui.Animate(&ui.Transition{
+		Animation: design.Spring,
+		Match:     group,
+		Colors:    true,
+		Position:  true,
+		Size:      true,
+	}))
 }
 
 // ---- Pure motion math (scenes, tests) ----------------------------------------

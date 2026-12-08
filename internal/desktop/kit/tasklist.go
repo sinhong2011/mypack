@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -34,18 +35,14 @@ type TaskStep struct {
 
 // TaskListOpts configures a TaskList.
 type TaskListOpts struct {
-	Compact  bool   // no opened rows (the flyout, the HUD)
-	OnDark   bool   // white text on a black surface (the HUD)
-	Fold     int    // leading steps hidden behind the summary row
-	Summary  string // the summary row ("3 steps done · 4.2s"); a click folds or unfolds
-	ViewLog  string // the "View log" label
-	MaxWidth float32
-}
-
-// TaskListResult is what the person did in a TaskList this frame.
-type TaskListResult struct {
-	Summary bool // the summary row was clicked (fold or unfold)
-	ViewLog bool
+	Compact   bool   // no opened rows (the flyout, the HUD)
+	OnDark    bool   // white text on a black surface (the HUD)
+	Fold      int    // leading steps hidden behind the summary row
+	Summary   string // the summary row ("3 steps done · 4.2s"); a click folds or unfolds
+	ViewLog   string // the "View log" label
+	MaxWidth  float32
+	OnSummary func()
+	OnViewLog func()
 }
 
 // checkDraw is how long a finished step's check takes to draw on, and
@@ -70,11 +67,12 @@ const (
 // with a breathing halo and its time ticking on the right; a finished
 // step's disc pops in and its check draws on; rows arrive one after
 // another, and labels brighten and dim as the work moves past them.
-func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResult) {
-	p := design.Of(c)
+func TaskList(steps []TaskStep, o TaskListOpts) {
+	c := ui.Current()
+	p := design.Of()
 	text, second, third := p.Text, p.TextSecondary, p.TextTertiary
 	if o.OnDark {
-		text, second, third = ui.RGB(255, 255, 255), ui.RGBA(255, 255, 255, 0.62), ui.RGBA(255, 255, 255, 0.4)
+		text, second, third = style.RGB(255, 255, 255), style.RGBA(255, 255, 255, 0.62), style.RGBA(255, 255, 255, 0.4)
 	}
 	w := o.MaxWidth
 	if w == 0 {
@@ -84,12 +82,8 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 	if o.Compact {
 		rowH = 24
 	}
-	reduced := Reduced(c)
+	reduced := Reduced()
 	track, fill := design.Fade(third, 0.35), design.Fade(p.Success, 0.75)
-	soft := design.SpringSoft
-	if reduced {
-		soft = ui.Animation{Duration: time.Millisecond}
-	}
 	// The visible rows: the summary (if any) is the first node, done.
 	var visible []TaskStep
 	for i, s := range steps {
@@ -98,20 +92,24 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 		}
 	}
 	hasSummary := o.Summary != ""
-	ui.Column(c.Key("tasks")).FillWidth().MaxWidth(w).Gap(0).Role(ui.RoleList).Children(func() {
+	ui.Column().Key("tasks").Style(style.Width(style.Fill), style.MaxWidth(w), style.Gap(0)).Role(ui.RoleList).Children(func() {
 		if hasSummary {
 			var row ui.Element
 			if o.Compact {
-				row = ui.Row(c.Key("summary"))
+				row = ui.Row().Key("summary")
 			} else {
-				b := ui.ButtonBase(c.Key("summary")).Label(o.Summary)
-				row = b.Row().Cursor(ui.CursorPointer).FocusRing(false)
-				if b.Hovered() || b.FocusVisible() {
-					row.Background(design.Fade(text, 0.06))
+				b := ui.ButtonBase().Key("summary").Label(o.Summary).Style(
+					style.Direction(style.Horizontal),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(design.Fade(text, 0.06))),
+					style.FocusVisible(style.Background(design.Fade(text, 0.06))),
+				).FocusRing(false)
+				if o.OnSummary != nil {
+					b.OnClick(o.OnSummary)
 				}
-				res.Summary = b.Clicked()
+				row = b
 			}
-			row.FillWidth().Height(rowH).Gap(10).AlignItems(ui.Center).Radius(10).Padding(0, padX)
+			row.Style(style.Width(style.Fill), style.Height(rowH), style.Gap(10), style.Align(style.Center), style.Radius(10), style.Padding(0, padX))
 			next := len(visible) > 0
 			row.Draw(func(pt *ui.Painter, r ui.Rect) {
 				if next {
@@ -120,19 +118,22 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 			})
 			Reveal(row)
 			row.Children(func() {
-				taskGlyph(c, StepDone, time.Time{}, reduced, o.OnDark)
+				taskGlyph(StepDone, time.Time{}, reduced, o.OnDark)
 				size := float32(13)
 				if o.Compact {
 					size = 12
 				}
-				ui.Text(c, o.Summary).FontSize(size).TextColor(second).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
+				ui.Text(o.Summary).Style(style.FontSize(size), style.TextColor(second), style.FontFeatures("tnum"), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				if !o.Compact {
 					// A chevron says the row folds and unfolds.
-					ch := ui.Box(c.Key("chev")).Size(10, 10).Shrink(0).AccessHidden(true)
-					turn := ch.AnimateTo("turn", map[bool]float32{true: 1, false: 0}[o.Fold == 0], soft)
+					turn := float32(0)
+					if o.Fold == 0 {
+						turn = 1
+					}
+					ch := ui.Box().Key("chev").Style(style.Width(10), style.Height(10), style.NoShrink(true)).AccessHidden(true)
 					ch.Draw(func(pt *ui.Painter, r ui.Rect) {
 						cx, cy := r.X+r.W/2, r.Y+r.H/2
-						pt.Transform(ui.Rotation(turn*180), cx, cy, func() {
+						pt.Transform(ui.Rotation(turn*180).Around(cx, cy), func() {
 							pt.StrokePath((&ui.Path{}).MoveTo(cx-3.5, cy-1.5).LineTo(cx, cy+2).LineTo(cx+3.5, cy-1.5), 1.4, third)
 						})
 					})
@@ -140,9 +141,6 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 			})
 		}
 		for i, s := range visible {
-			if !s.DoneAt.IsZero() && s.State == StepDone && !reduced && time.Since(s.DoneAt) < popDur {
-				c.After(16 * time.Millisecond)
-			}
 			prevDone := hasSummary && i == 0
 			if i > 0 {
 				prevDone = visible[i-1].State == StepDone || visible[i-1].State == StepSkipped
@@ -151,27 +149,34 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 			done := s.State == StepDone || s.State == StepSkipped
 			active := s.State == StepActive
 
-			col := ui.Column(c.Key(s.Key)).FillWidth().Gap(0).Radius(10).Role(ui.RoleListItem).Label(s.Label)
+			cardTo := design.Fade(p.Accent, 0)
+			if active && !o.Compact {
+				cardTo = design.Fade(p.Accent, 0.09)
+				if o.OnDark {
+					cardTo = style.RGBA(255, 255, 255, 0.08)
+				}
+			}
+			col := ui.Column().Key(s.Key).Style(style.Width(style.Fill), style.Gap(0), style.Radius(10), style.Background(cardTo)).Role(ui.RoleListItem).Label(s.Label)
 			// Rows arrive one after another, dropping in as they open.
 			enter := design.SpringSoft
 			enter.Delay = time.Duration(i) * 45 * time.Millisecond
 			if reduced {
 				Reveal(col)
 			} else {
-				col.Transition(ui.ElementTransition{Animation: &enter,
-					Enter: &ui.Motion{Collapse: true, Opacity: 0, Y: -6}, Exit: &ui.Motion{Collapse: true, Opacity: 0}, ExitDelay: -1, ExitDuration: design.Scaled(120 * time.Millisecond)})
+				col.Style(
+					style.Enter(style.Collapse(true), style.Opacity(0), style.Y(-6)),
+					style.Exit(style.Collapse(true), style.Opacity(0)),
+					ui.Animate(&ui.Transition{
+						Animation:    enter,
+						Size:         true,
+						Opacity:      true,
+						Pose:         true,
+						Colors:       true,
+						ExitDelay:    -1,
+						ExitDuration: design.Scaled(120 * time.Millisecond),
+					}),
+				)
 			}
-			// The running row rests on a soft accent card.
-			cardTo := design.Fade(p.Accent, 0)
-			if active && !o.Compact {
-				cardTo = design.Fade(p.Accent, 0.09)
-				if o.OnDark {
-					cardTo = ui.RGBA(255, 255, 255, 0.08)
-				}
-			}
-			col.Background(col.AnimateColor("card", cardTo, soft))
-			// The rail fills behind the work: the segment under a step once
-			// it lands, then the one into the next step.
 			b0, b1 := float32(0), float32(0)
 			if prevDone {
 				b0 = 1
@@ -179,16 +184,12 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 			if done {
 				b1 = 1
 			}
-			inA, outA := soft, soft
-			inA.Delay = design.Scaled(140 * time.Millisecond)
-			top := col.AnimateTo("railTop", b0, inA)
-			bot := col.AnimateTo("railBot", b1, outA)
 			col.Draw(func(pt *ui.Painter, r ui.Rect) {
-				rail(pt, r, rowH, hasPrev, hasNext, top, bot, track, fill)
+				rail(pt, r, rowH, hasPrev, hasNext, b0, b1, track, fill)
 			})
 			col.Children(func() {
-				ui.Row(c).Height(rowH).Gap(10).AlignItems(ui.Center).Padding(0, padX).Children(func() {
-					taskGlyph(c, s.State, s.DoneAt, reduced, o.OnDark)
+				ui.Row().Style(style.Height(rowH), style.Gap(10), style.Align(style.Center), style.Padding(0, padX)).Children(func() {
+					taskGlyph(s.State, s.DoneAt, reduced, o.OnDark)
 					fg, wt := third, design.WeightRegular
 					switch s.State {
 					case StepActive:
@@ -202,20 +203,33 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 					if o.Compact {
 						size = 12
 					}
-					lbl := ui.Text(c.Key("label"), s.Label).FontSize(size).FontWeight(wt).SingleLine().Grow(1).MinWidth(0)
-					lbl.TextColor(lbl.AnimateColor("fg", fg, soft))
-					right := s.Right
-					if right == "" && active && !s.StartedAt.IsZero() {
-						// The running step's own clock.
-						right = fmt.Sprintf("%.1fs", time.Since(s.StartedAt).Seconds())
-						c.After(100 * time.Millisecond)
+					ui.Text(s.Label).Key("label").Style(
+						style.FontSize(size), style.FontWeight(style.Weight(wt)),
+						style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+					)
+					rc := third
+					if active {
+						rc = second
 					}
-					if right != "" {
-						rc := third
-						if active {
-							rc = second
+					if s.Right != "" {
+						ui.Text(s.Right).Key("right").Style(style.FontSize(12), style.TextColor(rc), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+					} else if active && !s.StartedAt.IsZero() {
+						// The running step's own clock.
+						startedAt := s.StartedAt
+						elapsed := ui.NewSignal(fmt.Sprintf("%.1fs", time.Since(startedAt).Seconds()))
+						var cancel func()
+						var tick func()
+						tick = func() {
+							elapsed.Set(fmt.Sprintf("%.1fs", time.Since(startedAt).Seconds()))
+							cancel = c.After(100*time.Millisecond, tick)
 						}
-						ui.Text(c.Key("right"), right).FontSize(12).TextColor(rc).FontFeatures("tnum").SingleLine().Shrink(0)
+						cancel = c.After(100*time.Millisecond, tick)
+						ui.OnCleanup(func() {
+							if cancel != nil {
+								cancel()
+							}
+						})
+						ui.Text(elapsed).Key("right").Style(style.FontSize(12), style.TextColor(rc), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					}
 				})
 				if o.Compact {
@@ -226,7 +240,7 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 				if !open {
 					return
 				}
-				more := ui.Column(c.Key("more")).Gap(6).Padding(0, padX, 10, padX+slotW+10).Clip()
+				more := ui.Column().Key("more").Style(style.Gap(6), style.Padding(0, padX, 10, padX+slotW+10), style.Overflow(style.Clip))
 				Reveal(more)
 				more.Children(func() {
 					if s.State == StepFailed && s.Body != nil {
@@ -234,25 +248,27 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 						return
 					}
 					if active && s.Progress >= 0 {
-						taskBar(c, s.Progress, third, reduced)
+						taskBar(s.Progress, third, reduced)
 					}
 					line, lc := s.Line, second
 					if s.State == StepFailed {
 						line, lc = s.Error, p.Danger
 					}
 					if line != "" || s.Log {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 							if line != "" {
-								t := ui.Text(c, line).FontSize(11).TextColor(lc).SingleLine().Grow(1).MinWidth(0)
+								attrs := []style.Attr{style.FontSize(11), style.TextColor(lc), style.SingleLine(true), style.Grow(1), style.MinWidth(0)}
 								if active {
-									t.Font(MonoFont)
+									attrs = append(attrs, style.Font(MonoFont))
 								}
+								ui.Text(line).Style(attrs...)
 							} else {
-								ui.Spacer(c)
+								ui.Spacer()
 							}
 							if s.Log && o.ViewLog != "" {
-								if Button(c.Key("log"), o.ViewLog, ButtonOpts{Variant: Ghost, Size: 22}).FontWeight(design.WeightRegular).Clicked() {
-									res.ViewLog = true
+								vb := Button(o.ViewLog, ButtonOpts{Variant: Ghost, Size: 22}).Key("view-log").Style(style.FontWeight(style.Weight(design.WeightRegular)))
+								if o.OnViewLog != nil {
+									vb.OnClick(o.OnViewLog)
 								}
 							}
 						})
@@ -261,14 +277,13 @@ func TaskList(c *ui.Context, steps []TaskStep, o TaskListOpts) (res TaskListResu
 			})
 		}
 	})
-	return res
 }
 
 // rail draws a row's piece of the timeline's rail in r: the segment from
 // the row's top into its glyph (top, 0…1 filled) when there is a step
 // before it, and from its glyph to the row's bottom (bot) when there is
 // one after it. Each fills downward, from track to fill.
-func rail(pt *ui.Painter, r ui.Rect, rowH float32, hasPrev, hasNext bool, top, bot float32, track, fill ui.Color) {
+func rail(pt *ui.Painter, r ui.Rect, rowH float32, hasPrev, hasNext bool, top, bot float32, track, fill style.Color) {
 	x := r.X + padX + slotW/2
 	cy := r.Y + rowH/2
 	seg := func(y0, y1, k float32) {
@@ -290,22 +305,26 @@ func rail(pt *ui.Painter, r ui.Rect, rowH float32, hasPrev, hasNext bool, top, b
 
 // taskBar is the running row's 3 pt progress bar: it springs forward,
 // never back, with a sheen gliding along what is done.
-func taskBar(c *ui.Context, f float64, track ui.Color, reduced bool) {
-	p := design.Of(c)
-	bar := ui.Box(c.Key("bar")).FillWidth().Height(3).Radius(1.5).Background(design.Fade(track, 0.3)).Clip()
-	v := bar.AnimateTo("v", float32(min(1, max(0, f))), ui.Animation{Spring: ui.SpringOptions{Duration: design.Scaled(420 * time.Millisecond)}})
-	var sheen float32 = -1
-	if !reduced {
-		sheen = bar.Loop("sheen", 1400*time.Millisecond, ui.Linear)
-	}
+func taskBar(f float64, track style.Color, reduced bool) {
+	bar := ui.Box().Key("bar").Style(style.Width(style.Fill), style.Height(3), style.Radius(1.5), style.Background(design.Fade(track, 0.3)), style.Overflow(style.Clip))
+	v := float32(min(1, max(0, f)))
 	bar.Children(func() {
-		done := ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).WidthPercent(v * 100).Radius(1.5).Background(p.Accent)
-		if sheen >= 0 {
+		done := ui.Box().Style(
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0),
+			style.Width(style.Percent(v*100)), style.Radius(1.5), style.Background(ldAccent),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: design.Scaled(420 * time.Millisecond)}}, Width: true}),
+		)
+		if !reduced {
+			sheen := ui.Loop(1400*time.Millisecond, ui.Linear)
+			ui.Effect(func() {
+				sheen.Get()
+				done.Repaint()
+			})
 			done.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				x := r.X - 40 + (r.W+80)*sheen
+				x := r.X - 40 + (r.W+80)*sheen.Peek()
 				pt.Clip(r, 1.5, func() {
 					pt.FillGradient(ui.Rect{X: x - 30, Y: r.Y, W: 60, H: r.H}, ui.LinearGradient{Angle: 90,
-						Stops: []ui.GradientStop{{At: 0, Color: ui.RGBA(255, 255, 255, 0)}, {At: 0.5, Color: ui.RGBA(255, 255, 255, 0.45)}, {At: 1, Color: ui.RGBA(255, 255, 255, 0)}},
+						Stops: []ui.GradientStop{{At: 0, Color: style.RGBA(255, 255, 255, 0)}, {At: 0.5, Color: style.RGBA(255, 255, 255, 0.45)}, {At: 1, Color: style.RGBA(255, 255, 255, 0)}},
 					}, 0)
 				})
 			})
@@ -323,44 +342,57 @@ func easeOutBack(t float32) float32 {
 // taskGlyph is a step's status glyph in its 20 pt slot: a hollow ring
 // waiting, a turning arc with a breathing halo running, a green disc that
 // pops in (a ring bursting off it) as its check draws on, a red ✕, a dash.
-func taskGlyph(c *ui.Context, st StepState, doneAt time.Time, reduced, onDark bool) {
-	p := design.Of(c)
+func taskGlyph(st StepState, doneAt time.Time, reduced, onDark bool) {
+	p := design.Of()
 	third := p.TextTertiary
 	if onDark {
-		third = ui.RGBA(255, 255, 255, 0.4)
+		third = style.RGBA(255, 255, 255, 0.4)
 	}
-	box := ui.Box(c.Key("glyph")).Size(slotW, slotW).Shrink(0).AccessHidden(true)
-	var spin, halo float32
+	box := ui.Box().Key("glyph").Style(style.Width(slotW), style.Height(slotW), style.NoShrink(true)).AccessHidden(true)
+	var spin, halo *ui.Animated
 	if st == StepActive && !reduced {
-		spin = box.Loop("spin", 900*time.Millisecond, ui.Linear)
-		halo = box.Loop("halo", 1600*time.Millisecond, ui.Linear)
-	}
-	age := float32(1)
-	if st == StepDone && !doneAt.IsZero() && !reduced {
-		age = min(1, float32(time.Since(doneAt))/float32(design.Scaled(popDur)))
+		spin = ui.Loop(900*time.Millisecond, ui.Linear)
+		halo = ui.Loop(1600*time.Millisecond, ui.Linear)
+		ui.Effect(func() {
+			spin.Get()
+			halo.Get()
+			box.Repaint()
+		})
 	}
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		white := ui.RGB(255, 255, 255)
+		white := style.RGB(255, 255, 255)
 		switch st {
 		case StepPending:
 			pt.StrokePath((&ui.Path{}).Circle(cx, cy, 5.5), 1.5, design.Fade(third, 0.9))
 		case StepSkipped:
 			pt.Line(cx-4, cy, cx+4, cy, 1.5, third)
 		case StepActive:
+			var sv, hv float32
+			if spin != nil {
+				sv = spin.Peek()
+				hv = halo.Peek()
+			}
 			if !reduced {
 				// The halo breathes out from the ring and fades.
-				k := halo
+				k := hv
 				pt.FillPath((&ui.Path{}).Circle(cx, cy, 6+4*k), design.Fade(p.Accent, 0.28*(1-k)))
 			}
 			pt.StrokePath((&ui.Path{}).Circle(cx, cy, 6.5), 2, design.Fade(p.Accent, 0.22))
-			pt.StrokePath(arc(cx, cy, 6.5, spin, spin+0.3), 2, p.Accent)
+			pt.StrokePath(arc(cx, cy, 6.5, sv, sv+0.3), 2, p.Accent)
 			pt.FillPath((&ui.Path{}).Circle(cx, cy, 2.2), p.Accent)
 		case StepFailed:
 			pt.FillPath((&ui.Path{}).Circle(cx, cy, 8), p.Danger)
 			pt.StrokePath((&ui.Path{}).MoveTo(cx-2.6, cy-2.6).LineTo(cx+2.6, cy+2.6), 1.7, white)
 			pt.StrokePath((&ui.Path{}).MoveTo(cx+2.6, cy-2.6).LineTo(cx-2.6, cy+2.6), 1.7, white)
 		case StepDone:
+			age := float32(1)
+			if !doneAt.IsZero() && !reduced {
+				age = min(1, float32(pt.Now().Sub(doneAt))/float32(design.Scaled(popDur)))
+				if age < 1 {
+					pt.RepaintNext()
+				}
+			}
 			// A ring bursts off the disc as it lands.
 			if age < 1 {
 				k := age

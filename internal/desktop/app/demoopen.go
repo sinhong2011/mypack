@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -16,6 +17,8 @@ import (
 	"mypack.dev/mypack/internal/installer"
 	"mypack.dev/mypack/pkg/config"
 )
+
+var demoCanvasBot = s.LightDark(design.Light.CanvasBot, design.Dark.CanvasBot)
 
 // chromeAppBins are browsers that open a URL as its own window (--app).
 var chromeAppBins = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
@@ -145,7 +148,7 @@ func (a *App) openDemoWindow(d demoLaunch) {
 		Title: title, Width: w, Height: h, MinWidth: 480, MinHeight: 360,
 		AlwaysOnTop:     pref.AlwaysOnTop,
 		BackgroundColor: "light-dark(#efefeb, #141415)",
-		Content:         ui.View(func(c *ui.Context) { a.demoAppView(c, state) }),
+		Content:         ui.View(func() { a.demoAppView(state) }),
 	}
 	if state.isGroup() {
 		opts.TitleBarStyle = mygo.TitleBarHidden
@@ -168,27 +171,30 @@ func (a *App) openDemoWindow(d demoLaunch) {
 	}
 }
 
-func (a *App) demoAppView(c *ui.Context, d demoLaunch) {
+func (a *App) demoAppView(d demoLaunch) {
+	a.ensureSignals()
 	if d.isGroup() {
-		a.demoGroupView(c, d)
+		a.demoGroupView(d)
 		return
 	}
-	p := design.Of(c)
-	design.Apply(c)
-	ui.Column(c).Fill().Background(p.CanvasBot).Center().Gap(18).Padding(40).Children(func() {
-		kit.AppIconOpts(c, d.icon, d.name, 96, kit.IconOpts{Shadow: true})
-		kit.LargeTitle(c, d.name)
-		a.demoSiteLink(c, d.url)
-		kit.Caption(c, T("demo.open.body"))
-		ui.Row(c).Gap(10).Children(func() {
-			if kit.Button(c.Key("set"), T("demo.settings"), kit.ButtonOpts{Size: design.ControlLG, Icon: icons.Settings}).Clicked() {
-				a.openDemoSettings(d)
-			}
-			if d.url != "" {
-				if kit.Button(c.Key("open"), T("demo.open.browser"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG, Icon: icons.Globe}).Clicked() {
-					a.tryOpenInBrowser(d.url)
+	design.Apply()
+	ui.Dynamic(func() {
+		a.rev.Get()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(demoCanvasBot), s.Align(s.Center), s.Justify(s.Center), s.Gap(18), s.Padding(40)).Children(func() {
+			kit.AppIconOpts(d.icon, d.name, 96, kit.IconOpts{Shadow: true})
+			kit.LargeTitle(d.name)
+			a.demoSiteLink(d.url)
+			kit.Caption(T("demo.open.body"))
+			ui.Row().Style(s.Gap(10)).Children(func() {
+				kit.Button(T("demo.settings"), kit.ButtonOpts{Size: design.ControlLG, Icon: icons.Settings}).Key("set").OnClick(func() {
+					a.openDemoSettings(d)
+				})
+				if d.url != "" {
+					kit.Button(T("demo.open.browser"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlLG, Icon: icons.Globe}).Key("open").OnClick(func() {
+						a.tryOpenInBrowser(d.url)
+					})
 				}
-			}
+			})
 		})
 	})
 }
@@ -235,23 +241,22 @@ func (a *App) tryOpenInBrowser(raw string) {
 	}
 }
 
-func (a *App) demoSiteLink(c *ui.Context, raw string) {
+func (a *App) demoSiteLink(raw string) {
 	href := browserURL(raw)
 	if href == "" {
 		if strings.TrimSpace(raw) != "" {
-			kit.Secondary(c, raw).SingleLine()
+			kit.Secondary(raw).Style(s.SingleLine(true))
 		}
 		return
 	}
-	p := design.Of(c)
-	link := ui.ButtonBase(c.Key("href")).Label(raw).Role(ui.RoleLink).Cursor(ui.CursorPointer).
+	link := ui.ButtonBase().Key("href").Label(raw).Role(ui.RoleLink).Style(s.Cursor(s.CursorPointer)).
 		FocusRing(false).Tooltip(T("demo.open.browser"))
 	link.Children(func() {
-		ui.Text(c, raw).FontSize(design.FontBody).TextColor(p.AccentText).SingleLine()
+		ui.Text(raw).Style(s.FontSize(design.FontBody), s.TextColor(palAccentText), s.SingleLine(true))
 	})
-	if link.Clicked() {
+	link.OnClick(func() {
 		a.tryOpenInBrowser(href)
-	}
+	})
 }
 
 // openInBrowser opens an http(s) URL in the default browser, not as a

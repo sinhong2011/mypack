@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -220,40 +221,40 @@ func managerName(m selfupdate.Manager) string {
 
 // ---- Settings → Updates ---------------------------------------------------------
 
-func (a *App) updatesGroup(c *ui.Context) {
+func (a *App) updatesGroup() {
 	u := &a.upd
-	kit.Group(c, "", func() { // the pane is titled Updates
-		a.updateStatus(c)
+	kit.Group("", func() { // the pane is titled Updates
+		a.updateStatus()
 		if u.phase == updAvailable || (u.phase == updFailed && u.rel != nil) || u.phase == updDownloading {
-			a.updateDetails(c)
+			a.updateDetails()
 		}
-		kit.SettingIconRow(c.Key("auto"), icons.Refresh, ui.Color{}, T("settings.updates"), T("settings.updates.desc"), func() {
+		kit.SettingIconRow(icons.Refresh, style.Color{}, T("settings.updates"), T("settings.updates.desc"), func() {
 			v := a.settings.CheckUpdates
-			kit.Switch(c.Key("cu"), &v, T("settings.updates"))
-			if v != a.settings.CheckUpdates {
-				a.settings.CheckUpdates = v
+			kit.Switch(&v, T("settings.updates")).Key("cu").OnChange(func() {
+				a.settings.CheckUpdates = !a.settings.CheckUpdates
 				a.saveSettings()
-			}
+				a.bump()
+			})
 		})
-		kit.SettingIconRow(c.Key("pre"), icons.Layers, ui.Color{}, T("update.prereleases"), T("update.prereleases.desc"), func() {
+		kit.SettingIconRow(icons.Layers, style.Color{}, T("update.prereleases"), T("update.prereleases.desc"), func() {
 			v := a.settings.UpdatePrereleases
-			kit.Switch(c.Key("pre-sw"), &v, T("update.prereleases"))
-			if v != a.settings.UpdatePrereleases {
-				a.settings.UpdatePrereleases = v
-				mygo.Updater.SetPrereleases(v)
+			kit.Switch(&v, T("update.prereleases")).Key("pre-sw").OnChange(func() {
+				a.settings.UpdatePrereleases = !a.settings.UpdatePrereleases
+				mygo.Updater.SetPrereleases(a.settings.UpdatePrereleases)
 				a.saveSettings()
 				if u.phase == updCurrent || u.phase == updAvailable || u.phase == updFailed {
 					a.checkForUpdates(true)
 				}
-			}
+				a.bump()
+			})
 		})
 	})
 }
 
 // updateStatus is the group's first row: where updating stands, and the
 // one action that moves it on.
-func (a *App) updateStatus(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) updateStatus() {
+	p := design.Of()
 	u := &a.upd
 	var title, desc string
 	tone := kit.ToneNeutral
@@ -276,13 +277,13 @@ func (a *App) updateStatus(c *ui.Context) {
 	case updFailed:
 		title, desc, tone = T("update.failed"), u.err, kit.ToneDanger
 	}
-	ui.Row(c.Key("status")).MinHeight(design.Row+4).Padding(10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Size(20, 20).Center().Shrink(0).Margin(1, 0, 0, 0).Children(func() {
+	ui.Row().Key("status").Style(style.MinHeight(design.Row+4), style.Padding(10, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Margin(1, 0, 0, 0)).Children(func() {
 			if u.phase == updChecking {
-				kit.Spinner(c, 14, p.TextSecondary)
+				kit.Spinner(14, ldTextSec)
 				return
 			}
-			col := p.TextSecondary
+			col := ldTextSec
 			if tone != kit.ToneNeutral {
 				col, _ = kit.ToneColors(p, tone)
 			}
@@ -293,108 +294,106 @@ func (a *App) updateStatus(c *ui.Context) {
 			case kit.ToneDanger:
 				ic = icons.Alert
 			}
-			kit.Glyph(c, ic, 16, col)
+			kit.Glyph(ic, 16, col)
 		})
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			kit.Roll(ui.Text(c, title).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+			kit.Roll(ui.Text(title).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldText)))
 			if desc != "" {
-				ui.Text(c, desc).FontSize(design.FontSmall).TextColor(p.TextSecondary).LineHeight(1.35).Selectable()
+				ui.Text(desc).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.LineHeight(1.35)).Selectable()
 			}
 		})
-		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() { a.updateActions(c) })
+		ui.Row().Style(style.NoShrink(true), style.Gap(8), style.Align(style.Center)).Children(func() { a.updateActions() })
 	}).Role(ui.RoleStatus)
 }
 
 // updateActions is the status row's buttons: one primary at most.
-func (a *App) updateActions(c *ui.Context) {
+func (a *App) updateActions() {
 	u := &a.upd
 	sm := design.ControlSM
 	switch u.phase {
 	case updIdle, updCurrent:
-		if kit.Button(c.Key("check"), T("update.check"), kit.ButtonOpts{Size: sm}).Clicked() {
+		kit.Button(T("update.check"), kit.ButtonOpts{Size: sm}).Key("check").OnClick(func() {
 			a.checkForUpdates(true)
-		}
+		})
 	case updChecking:
-		kit.Button(c.Key("check"), T("update.check"), kit.ButtonOpts{Size: sm, Loading: true, Disabled: true})
+		kit.Button(T("update.check"), kit.ButtonOpts{Size: sm, Loading: true, Disabled: true}).Key("check")
 	case updAvailable:
 		switch {
 		case u.canSelf:
-			if kit.Button(c.Key("install"), T("update.install"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Icon: icons.Download}).Clicked() {
+			kit.Button(T("update.install"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Icon: icons.Download}).Key("install").OnClick(func() {
 				a.installUpdate()
-			}
+			})
 		case !u.src.Managed():
 			// A copy that cannot replace itself (no signed update for
 			// it, or no write access where it is): the download page.
-			if kit.Button(c.Key("dl"), T("update.download"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Trailing: icons.External}).Clicked() {
+			kit.Button(T("update.download"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Trailing: icons.External}).Key("dl").OnClick(func() {
 				a.openRelease()
-			}
+			})
 		}
 	case updDownloading:
-		if kit.Button(c.Key("cancel"), T("common.cancel"), kit.ButtonOpts{Size: sm}).Clicked() {
+		kit.Button(T("common.cancel"), kit.ButtonOpts{Size: sm}).Key("cancel").OnClick(func() {
 			a.cancelUpdate()
-		}
+		})
 	case updReady:
-		if kit.Button(c.Key("restart"), T("update.restart"), kit.ButtonOpts{Variant: kit.Primary, Size: sm}).Clicked() {
+		kit.Button(T("update.restart"), kit.ButtonOpts{Variant: kit.Primary, Size: sm}).Key("restart").OnClick(func() {
 			mygo.App.Relaunch()
-		}
+		})
 	case updFailed:
 		if u.rel != nil && u.err == T("update.err.noPackage") {
-			if kit.Button(c.Key("dl"), T("update.download"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Trailing: icons.External}).Clicked() {
+			kit.Button(T("update.download"), kit.ButtonOpts{Variant: kit.Primary, Size: sm, Trailing: icons.External}).Key("dl").OnClick(func() {
 				a.openRelease()
-			}
+			})
 			return
 		}
 		if u.rel != nil && u.canSelf {
-			if kit.Button(c.Key("retry"), T("update.retry"), kit.ButtonOpts{Size: sm, Icon: icons.Retry}).Clicked() {
+			kit.Button(T("update.retry"), kit.ButtonOpts{Size: sm, Icon: icons.Retry}).Key("retry").OnClick(func() {
 				a.installUpdate()
-			}
+			})
 			return
 		}
-		if kit.Button(c.Key("retry"), T("update.retry"), kit.ButtonOpts{Size: sm, Icon: icons.Retry}).Clicked() {
+		kit.Button(T("update.retry"), kit.ButtonOpts{Size: sm, Icon: icons.Retry}).Key("retry").OnClick(func() {
 			a.upd.phase = updIdle
 			a.checkForUpdates(true)
-		}
+		})
 	}
 }
 
 // updateDetails is the found release: progress, what is new, and for a
 // package manager's copy the command that updates it.
-func (a *App) updateDetails(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) updateDetails() {
+	ldWell := style.LightDark(design.Light.Well, design.Dark.Well)
 	u := &a.upd
-	kit.Reveal(ui.Column(c.Key("details")).Padding(12, 14).Gap(10).Children(func() {
+	kit.Reveal(ui.Column().Key("details").Style(style.Padding(12, 14), style.Gap(10)).Children(func() {
 		if u.phase == updDownloading {
-			kit.ProgressBar(c, u.progress).Label(T("update.downloading", "version", u.rel.Version))
+			kit.ProgressBar(u.progress).Label(T("update.downloading", "version", u.rel.Version))
 		}
 		if u.rel == nil {
 			return
 		}
 		if lines := selfupdate.Summary(u.rel.Notes, 5); len(lines) > 0 {
-			ui.Column(c).Gap(3).Children(func() {
+			ui.Column().Style(style.Gap(3)).Children(func() {
 				for i, l := range lines {
-					ui.Text(c.Key(i), l).FontSize(design.FontSmall).TextColor(p.TextSecondary).LineHeight(1.4).Selectable()
+					ui.Text(l).Key(i).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSec), style.LineHeight(1.4)).Selectable()
 				}
 			})
 		}
 		if u.src.Managed() && u.phase == updAvailable {
 			if cmd := u.src.Command; cmd != "" {
-				ui.Column(c).Gap(6).Children(func() {
-					kit.Caption(c, T("update.managed.command", "manager", managerName(u.src.Manager)))
-					ui.Row(c).Gap(8).Padding(8, 12).Radius(design.RadiusCard).Background(p.Well).Border(0.5, p.GroupBorder).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, cmd).Font(kit.MonoFont).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
-						if kit.CopyButton(c.Key("cp"), cmd, T("common.copy")) {
-							a.toast(T("common.copied"), "", 1)
-						}
+				ui.Column().Style(style.Gap(6)).Children(func() {
+					kit.Caption(T("update.managed.command", "manager", managerName(u.src.Manager)))
+					ui.Row().Style(style.Gap(8), style.Padding(8, 12), style.Radius(design.RadiusCard), style.Background(ldWell), style.BorderWidth(0.5), style.BorderColor(ldGroupBorder), style.Align(style.Center)).Children(func() {
+						ui.Text(cmd).Style(style.Font(kit.MonoFont), style.FontSize(11.5), style.TextColor(ldText), style.Grow(1), style.MinWidth(0)).Selectable()
+						kit.CopyButton(cmd, T("common.copy")).Key("cp")
 					})
 				})
 			}
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if kit.Button(c.Key("notes"), T("update.notes"), kit.ButtonOpts{Variant: kit.Plain, Size: design.ControlSM, Trailing: icons.External}).Clicked() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			kit.Button(T("update.notes"), kit.ButtonOpts{Variant: kit.Plain, Size: design.ControlSM, Trailing: icons.External}).Key("notes").OnClick(func() {
 				a.openRelease()
-			}
+			})
 			if u.rel.Prerelease {
-				kit.StatusPill(c, T("update.prerelease"), kit.ToneWarning)
+				kit.StatusPill(T("update.prerelease"), kit.ToneWarning)
 			}
 		})
 	}))
@@ -412,8 +411,6 @@ func (a *App) updateBadge() string {
 // redrawUpdates redraws where updating shows: the main window's sidebar
 // badge and Settings' Updates pane.
 func (a *App) redrawUpdates() {
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 	a.redrawSettings()
 }

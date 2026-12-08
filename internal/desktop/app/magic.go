@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -63,7 +64,8 @@ func (a *App) magicLevel(t *stepTrack, states []kit.StepState, j *domain.BuildJo
 
 // magicStageIf draws the magic icon in a stage of height h when it is
 // due, and reports whether it did. framed gives it the stage's own card.
-func (a *App) magicStageIf(c *ui.Context, pr *domain.Project, j *domain.BuildJob, h float32, framed bool) bool {
+func (a *App) magicStageIf(pr *domain.Project, j *domain.BuildJob, h float32, framed bool) bool {
+	c := ui.Current()
 	if pr == nil || !a.magicActive(pr, j) {
 		return false
 	}
@@ -80,24 +82,28 @@ func (a *App) magicStageIf(c *ui.Context, pr *domain.Project, j *domain.BuildJob
 	if stepsDone(states) {
 		o.DoneAt = t.doneAt
 		if left := magicOutro - time.Since(t.doneAt); left > 0 {
-			c.After(left + 16*time.Millisecond) // then the app's window
+			cancel := c.After(left+16*time.Millisecond, func() { a.bump() }) // then the app's window
+			ui.OnCleanup(cancel)
 		}
 	} else {
-		c.After(100 * time.Millisecond) // the level creeps up with time
+		cancel := c.After(100*time.Millisecond, func() { a.bump() }) // the level creeps up with time
+		ui.OnCleanup(cancel)
 	}
-	box := ui.Column(c.Key("magic-stage")).FillWidth().Height(h).Center().Clip()
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(h), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip)}
 	if framed {
-		box.Radius(16).Background(design.Of(c).Group)
+		attrs = append(attrs, style.Radius(16), style.Background(style.LightDark(design.Light.Group, design.Dark.Group)))
 	}
+	box := ui.Column().Key("magic-stage").Style(attrs...)
 	kit.PageSwap(box)
-	box.Children(func() { kit.MagicIcon(c, o) })
+	box.Children(func() { kit.MagicIcon(o) })
 	return true
 }
 
 // magicCaption is the caption under the magic icon: the step's name, what
 // it is doing, a pill per step, and Cancel (Esc) while it runs.
-func (a *App) magicCaption(c *ui.Context, pr *domain.Project, j *domain.BuildJob) {
-	p := design.Of(c)
+func (a *App) magicCaption(pr *domain.Project, j *domain.BuildJob) {
+	c := ui.Current()
+	ldTextTert := style.LightDark(design.Light.TextTertiary, design.Dark.TextTertiary)
 	t, states := a.jobSteps(pr, j)
 	if a.status == nil {
 		a.status = map[string]*statusState{}
@@ -109,7 +115,8 @@ func (a *App) magicCaption(c *ui.Context, pr *domain.Project, j *domain.BuildJob
 	}
 	f, definite := overallProgress(*j, jobBuildsProject(*j))
 	if st.advance(stageTitle(*j), a.statusDetail(*j), f, definite, time.Now()) {
-		c.After(detailEvery)
+		cancel := c.After(detailEvery, func() { a.bump() })
+		ui.OnCleanup(cancel)
 	}
 	cur, idx := stepCheck, len(t.plan)-1
 	for i, s := range states {
@@ -124,50 +131,54 @@ func (a *App) magicCaption(c *ui.Context, pr *domain.Project, j *domain.BuildJob
 		sub = st.detail
 	case !t.started[cur].IsZero():
 		sub += " · " + fmt.Sprintf("%.1fs", time.Since(t.started[cur]).Seconds())
-		c.After(100 * time.Millisecond)
+		cancel := c.After(100*time.Millisecond, func() { a.bump() })
+		ui.OnCleanup(cancel)
 	}
-	ui.Column(c.Key("magic-caption")).AlignItems(ui.Center).Gap(6).Margin(4, 0, 0, 0).Width(420).MaxWidthPercent(100).
+	ui.Column().Key("magic-caption").Style(style.Align(style.Center), style.Gap(6), style.Margin(4, 0, 0, 0), style.Width(420), style.MaxWidth(style.Percent(100))).
 		Role(ui.RoleStatus).Label(cur.label()).Children(func() {
-		ui.Text(c.Key("step"), cur.label()).FontSize(17).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine().
+		ui.Text(cur.label()).Key("step").Style(style.FontSize(17), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText), style.SingleLine(true)).
 			ContentTransition(ui.ContentTransition{})
-		ui.Text(c.Key("sub"), sub).FontSize(12).TextColor(p.TextSecondary).FontFeatures("tnum").SingleLine()
+		ui.Text(sub).Key("sub").Style(style.FontSize(12), style.TextColor(ldTextSec), style.FontFeatures("tnum"), style.SingleLine(true))
 		if cur == stepProject {
 			if ls := a.logs[j.ID]; len(ls) > 0 {
-				ui.Text(c.Key("line"), ls[len(ls)-1].Message).Font(kit.MonoFont).FontSize(11).TextColor(p.TextTertiary).SingleLine().MaxWidthPercent(100)
+				ui.Text(ls[len(ls)-1].Message).Key("line").Style(style.Font(kit.MonoFont), style.FontSize(11), style.TextColor(ldTextTert), style.SingleLine(true), style.MaxWidth(style.Percent(100)))
 			}
 		}
-		a.stepPills(c, states)
+		a.stepPills(states)
 		if j.Status == domain.JobRunning || j.Status == domain.JobQueued {
 			id := j.ID
-			if kit.Button(c.Key("cancel"), T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).FontWeight(design.WeightRegular).Margin(4, 0, 0, 0).Clicked() {
+			kit.Button(T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("cancel").Style(style.FontWeight(style.Weight(design.WeightRegular)), style.Margin(4, 0, 0, 0)).OnClick(func() {
 				a.cancelJob(id)
-			}
-			if c.Shortcut(0, ui.KeyEscape) {
+			})
+			ui.Shortcut(0, ui.KeyEscape, func() {
 				a.cancelJob(id)
-			}
+			})
 		}
 	})
 }
 
 // stepPills is a pill per step: green once done, a longer accent pill for
 // the running one, faint for those to come. They spring between states.
-func (a *App) stepPills(c *ui.Context, states []kit.StepState) {
-	p := design.Of(c)
+func (a *App) stepPills(states []kit.StepState) {
 	soft := design.SpringPop
-	if kit.Reduced(c) {
+	if kit.Reduced() {
 		soft = ui.Animation{Duration: time.Millisecond}
 	}
-	ui.Row(c.Key("pills")).Gap(6).AlignItems(ui.Center).Margin(6, 0, 0, 0).AccessHidden(true).Children(func() {
+	ldSuccess := style.LightDark(design.Light.Success, design.Dark.Success)
+	ldDim := style.LightDark(design.Fade(design.Light.TextTertiary, 0.45), design.Fade(design.Dark.TextTertiary, 0.45))
+	ui.Row().Key("pills").Style(style.Gap(6), style.Align(style.Center), style.Margin(6, 0, 0, 0)).AccessHidden(true).Children(func() {
 		for i, s := range states {
-			pill := ui.Box(c.Key(i)).Height(6).Radius(3)
-			w, col := float32(6), design.Fade(p.TextTertiary, 0.45)
+			w, col := float32(6), ldDim
 			switch s {
 			case kit.StepDone, kit.StepSkipped:
-				col = p.Success
+				col = ldSuccess
 			case kit.StepActive:
-				w, col = 22, p.Accent
+				w, col = 22, ldAccent
 			}
-			pill.Width(pill.AnimateTo("w", w, soft)).Background(pill.AnimateColor("c", col, soft))
+			ui.Box().Key(i).Style(
+				style.Height(6), style.Radius(3), style.Width(w), style.Background(col),
+				ui.Animate(&ui.Transition{Animation: soft, Width: true, Colors: true}),
+			)
 		}
 	})
 }
@@ -182,11 +193,11 @@ func asksRuntime(j *domain.BuildJob) bool {
 // the app's icon, frosted and still empty, the first frame of the build it
 // is about to become. It shares the running stage's key, so approving
 // fills this same icon instead of swapping it for another.
-func (a *App) magicWaiting(c *ui.Context, pr *domain.Project, h float32) {
-	box := ui.Column(c.Key("magic-stage")).FillWidth().Height(h).Center().Clip()
+func (a *App) magicWaiting(pr *domain.Project, h float32) {
+	box := ui.Column().Key("magic-stage").Style(style.Width(style.Fill), style.Height(h), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
 	kit.PageSwap(box)
 	box.Children(func() {
-		kit.MagicIcon(c, kit.MagicOpts{Icon: pr.IconPNG, Name: pr.Config.App.Name, Size: min(h*0.44, 128),
+		kit.MagicIcon(kit.MagicOpts{Icon: pr.IconPNG, Name: pr.Config.App.Name, Size: min(h*0.44, 128),
 			Tint: kit.IconTint(pr.IconPNG, pr.Config.App.Name)})
 	})
 }
@@ -195,8 +206,7 @@ func (a *App) magicWaiting(c *ui.Context, pr *domain.Project, h float32) {
 // laid out as the running caption (magicCaption) it turns into: the
 // question where the step's name goes, the size where its detail goes,
 // then Cancel and Download & Continue. Return downloads, Esc cancels.
-func (a *App) runtimeAsk(c *ui.Context, j *domain.BuildJob) {
-	p := design.Of(c)
+func (a *App) runtimeAsk(j *domain.BuildJob) {
 	var size int64
 	for _, t := range j.Targets {
 		if rt := a.runtimeInfo(t); rt != nil && !rt.Cached {
@@ -206,23 +216,29 @@ func (a *App) runtimeAsk(c *ui.Context, j *domain.BuildJob) {
 	id := j.ID
 	busy := a.dlg.approving == id
 	title := T("runtime.ask.title")
-	ui.Column(c.Key("magic-caption")).AlignItems(ui.Center).Gap(6).Margin(4, 0, 0, 0).Width(420).MaxWidthPercent(100).
+	ui.Column().Key("magic-caption").Style(style.Align(style.Center), style.Gap(6), style.Margin(4, 0, 0, 0), style.Width(420), style.MaxWidth(style.Percent(100))).
 		Role(ui.RoleStatus).Label(title).Children(func() {
-		ui.Text(c.Key("step"), title).FontSize(17).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine().
+		ui.Text(title).Key("step").Style(style.FontSize(17), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldText), style.SingleLine(true)).
 			ContentTransition(ui.ContentTransition{})
-		ui.Text(c.Key("sub"), T("runtime.ask.detail", "size", bytesLabel(size))).FontSize(12).TextColor(p.TextSecondary).
-			FontFeatures("tnum").SingleLine().Tooltip(T("runtime.first.cache") + " " + a.runtimeCacheDir())
+		ui.Text(T("runtime.ask.detail", "size", bytesLabel(size))).Key("sub").Style(style.FontSize(12), style.TextColor(ldTextSec), style.FontFeatures("tnum"), style.SingleLine(true)).Tooltip(T("runtime.first.cache") + " " + a.runtimeCacheDir())
 		// Side by side, as macOS orders them, so the caption keeps the
 		// running caption's height.
-		ui.Row(c.Key("ask")).Gap(6).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
-			if kit.Button(c.Key("cancel"), T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 32}).FontWeight(design.WeightRegular).
-				Clicked() || c.Shortcut(0, ui.KeyEscape) {
+		ui.Row().Key("ask").Style(style.Gap(6), style.Align(style.Center), style.Margin(8, 0, 0, 0)).Children(func() {
+			kit.Button(T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: 32}).Key("cancel").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
 				a.cancelJob(id)
-			}
-			if kit.Button(c.Key("approve"), T("runtime.first.approve"), kit.ButtonOpts{Variant: kit.Primary, Size: 32,
-				Loading: busy, Icon: icons.Download}).Clicked() || (!busy && !kit.Typing() && c.Shortcut(0, ui.KeyEnter)) {
+			})
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				a.cancelJob(id)
+			})
+			kit.Button(T("runtime.first.approve"), kit.ButtonOpts{Variant: kit.Primary, Size: 32,
+				Loading: busy, Icon: icons.Download}).Key("approve").OnClick(func() {
 				a.approveJob(id)
-			}
+			})
+			ui.Shortcut(0, ui.KeyEnter, func() {
+				if !busy && !kit.Typing() {
+					a.approveJob(id)
+				}
+			})
 		})
 	})
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -58,8 +59,8 @@ func tidyBlocking(cfg *config.Config) {
 }
 
 // blockingRow is the Look & Behaviour row.
-func (a *App) blockingRow(c *ui.Context, cfg *config.Config, changed func()) {
-	a.lookRow(c.Key("blk"), icons.Shield, ui.Color{}, T("look.blocking"), T("look.blocking.desc"), func() {
+func (a *App) blockingRow(cfg *config.Config, changed func()) {
+	a.lookRow(icons.Shield, style.Color{}, T("look.blocking"), T("look.blocking.desc"), func() {
 		cur := blockingMode(cfg)
 		v := cur
 		opts := []kit.Option{{Value: blockOff, Label: T("look.blocking.off")}, {Value: blockTrack, Label: T("look.blocking.trackers")},
@@ -67,54 +68,55 @@ func (a *App) blockingRow(c *ui.Context, cfg *config.Config, changed func()) {
 		if cur == blockCustom {
 			opts = append(opts, kit.Option{Value: blockCustom, Label: T("look.blocking.custom")})
 		}
-		kit.PopUp(c.Key("pp-blk"), &v, opts, T("look.blocking")).Width(150)
-		if v != cur && v != blockCustom {
-			setBlockingMode(cfg, v)
-			changed()
-		}
+		kit.PopUp(&v, opts, T("look.blocking")).Key("pp-blk").Style(style.Width(150)).OnChange(func() {
+			if v != cur && v != blockCustom {
+				setBlockingMode(cfg, v)
+				changed()
+			}
+		})
 	})
 }
 
 // chipList edits a list of short strings as removable chips and a field
 // that adds one (norm cleans what was typed; "" refuses it).
-func chipList(c *ui.Context, list *[]string, buf *string, placeholder string, mono bool, norm func(string) string, changed func()) {
-	p := design.Of(c)
-	ui.Column(c).Gap(8).Children(func() {
+func chipList(list *[]string, buf *string, placeholder string, mono bool, norm func(string) string, changed func()) {
+	ldHover := style.LightDark(design.Light.Hover, design.Dark.Hover)
+	ldPressed := style.LightDark(design.Light.Pressed, design.Dark.Pressed)
+	ui.Column().Style(style.Gap(8)).Children(func() {
 		if len(*list) > 0 {
-			ui.Row(c).Gap(6).Wrap().Children(func() {
-				remove := -1
+			ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 				for i, d := range *list {
-					i := i
-					ui.Row(c.Key(d)).Height(26).Padding(0, 4, 0, 10).Gap(4).AlignItems(ui.Center).Radius(13).Background(p.Hover).Children(func() {
-						t := ui.Text(c, d).FontSize(design.FontSmall).TextColor(p.Text)
+					idx := i
+					ui.Row().Key(d).Style(style.Height(26), style.Padding(0, 4, 0, 10), style.Gap(4), style.Align(style.Center), style.Radius(13), style.Background(ldHover)).Children(func() {
+						attrs := []style.Attr{style.FontSize(design.FontSmall), style.TextColor(ldText)}
 						if mono {
-							t.Font(kit.MonoFont)
+							attrs = append(attrs, style.Font(kit.MonoFont))
 						}
-						x := ui.ButtonBase(c).Label(T("common.remove")+" "+d).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer)
-						if x.Hovered() {
-							x.Background(p.Pressed)
-						}
-						x.Children(func() { kit.Glyph(c, icons.Close, 11, p.TextSecondary) })
-						if x.Clicked() {
-							remove = i
-						}
+						ui.Text(d).Style(attrs...)
+						x := ui.ButtonBase().Label(T("common.remove")+" "+d).Style(
+							style.Width(18), style.Height(18), style.Radius(9),
+							style.Align(style.Center), style.Justify(style.Center),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(ldPressed)),
+						)
+						x.Children(func() { kit.Glyph(icons.Close, 11, ldTextSec) })
+						x.OnClick(func() {
+							*list = append((*list)[:idx:idx], (*list)[idx+1:]...)
+							changed()
+						})
 					})
-				}
-				if remove >= 0 {
-					*list = append((*list)[:remove:remove], (*list)[remove+1:]...)
-					changed()
 				}
 			})
 		}
-		v := norm(*buf)
-		bad := strings.TrimSpace(*buf) != "" && v == ""
 		add := func() {
+			v := norm(*buf)
 			if v == "" {
 				return
 			}
 			for _, x := range *list {
 				if x == v {
 					*buf = ""
+					changed()
 					return
 				}
 			}
@@ -122,14 +124,11 @@ func chipList(c *ui.Context, list *[]string, buf *string, placeholder string, mo
 			*buf = ""
 			changed()
 		}
-		ui.Row(c).Gap(8).Children(func() {
-			in := kit.TextField(c.Key("new"), buf, placeholder, kit.FieldOpts{Placeholder: placeholder, Invalid: bad, Mono: mono}).Grow(1)
-			if in.Submitted() {
-				add()
-			}
-			if kit.Button(c.Key("add"), T("common.add"), kit.ButtonOpts{Disabled: v == ""}).Clicked() {
-				add()
-			}
+		v := norm(*buf)
+		bad := strings.TrimSpace(*buf) != "" && v == ""
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			kit.TextField(buf, placeholder, kit.FieldOpts{Placeholder: placeholder, Invalid: bad, Mono: mono, OnSubmit: add}).Key("new").Style(style.Grow(1))
+			kit.Button(T("common.add"), kit.ButtonOpts{}).Key("add").OnClick(add)
 		})
 	})
 }

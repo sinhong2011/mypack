@@ -17,6 +17,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
 
@@ -32,12 +33,12 @@ var cubeTemplateSVG = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000
 </svg>`))
 
 // BrandMark draws the official app icon (embedded, pre-masked squircle).
-func BrandMark(c *ui.Context, size float32) ui.Element {
+func BrandMark(size float32) ui.Element {
 	src := assets.Brand64
 	if size > 32 {
 		src = assets.Brand256
 	}
-	return AppIconOpts(c, src, "MyPack", size, IconOpts{Shadow: size >= 40})
+	return AppIconOpts(src, "MyPack", size, IconOpts{Shadow: size >= 40})
 }
 
 // TrayIconPNG renders the monochrome template cube for the status item at
@@ -106,8 +107,8 @@ func TrayProgressPNG(progress, phase float64) []byte {
 type iconArt struct {
 	bmp            *ui.Bitmap
 	x0, y0, x1, y1 float32
-	tint           ui.Color // the icon's average opaque color
-	normalized     bool     // the art is the normalized full-bleed icon
+	tint           style.Color // the icon's average opaque color
+	normalized     bool        // the art is the normalized full-bleed icon
 }
 
 // Icons arrive in every shape: circles, bare logos on transparency, tiny
@@ -306,7 +307,7 @@ func decodeArt(data []byte) *iconArt {
 			}
 		}
 		if n > 0 {
-			a.tint = ui.RGB(uint8(sr/n), uint8(sg/n), uint8(sb/n))
+			a.tint = style.RGB(uint8(sr/n), uint8(sg/n), uint8(sb/n))
 		}
 		if maxX > minX && maxY > minY {
 			a.x0, a.y0 = float32(minX)/float32(w), float32(minY)/float32(h)
@@ -332,38 +333,38 @@ type IconOpts struct {
 
 // AppIcon shows an app icon (PNG bytes), or a generated macOS-style tile
 // with the name's initial when there is none.
-func AppIcon(c *ui.Context, png []byte, name string, size float32) ui.Element {
-	return AppIconOpts(c, png, name, size, IconOpts{Shadow: size >= 48})
+func AppIcon(png []byte, name string, size float32) ui.Element {
+	return AppIconOpts(png, name, size, IconOpts{Shadow: size >= 48})
 }
 
 // IconShadow gives an app icon its very soft shadow.
-func IconShadow(c *ui.Context, e ui.Element, size float32) ui.Element {
-	p := design.Of(c)
+func IconShadow(e ui.Element, size float32) ui.Element {
+	col := style.LightDark(design.Fade(design.Light.IconShadow, 0.4), design.Fade(design.Dark.IconShadow, 0.4))
 	// One very soft shadow: the icon just lifts off the canvas.
-	return e.Shadow(0, size*0.04, size*0.12, -size*0.02, design.Fade(p.IconShadow, 0.4))
+	return e.Style(style.Shadow(style.BoxShadow{X: 0, Y: size * 0.04, Blur: size * 0.12, Spread: -size * 0.02, Color: col}))
 }
 
 // AppIconOpts is AppIcon with options.
-func AppIconOpts(c *ui.Context, png []byte, name string, size float32, o IconOpts) ui.Element {
+func AppIconOpts(png []byte, name string, size float32, o IconOpts) ui.Element {
 	r := design.AppIconRadius(size)
 	art := artFor(png)
 	if art == nil {
-		e := Placeholder(c, name, size)
+		e := Placeholder(name, size)
 		if o.Shadow {
-			IconShadow(c, e, size)
+			IconShadow(e, size)
 		}
 		return e
 	}
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(r).Clip()
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(r), style.Overflow(style.Clip))
 	if o.Shadow {
-		IconShadow(c, box, size)
+		IconShadow(box, size)
 	}
 	bw, bh := art.x1-art.x0, art.y1-art.y0
 	iw, ih := size/bw, size/bh
 	box.Children(func() {
-		ui.Image(c, art.bmp).Absolute().Left(-art.x0*iw).Top(-art.y0*ih).Size(iw, ih).Fit(ui.Cover)
+		ui.Image(art.bmp).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Left(-art.x0*iw), style.Top(-art.y0*ih), style.Width(iw), style.Height(ih))
 		// A hairline rim.
-		ui.Box(c).Absolute().Fill().Radius(r).Border(0.5, ui.RGBA(0, 0, 0, 0.08)).PassThrough()
+		ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(r), style.BorderWidth(0.5), style.BorderColor(style.RGBA(0, 0, 0, 0.08))).PassThrough(true)
 	})
 	return box.AccessHidden(true)
 }
@@ -377,8 +378,7 @@ type GroupMember struct {
 // GroupIcon is a group of websites: a frosted tile holding up to four of
 // its sites' icons in a 2×2 grid (a folder on the home screen), so a group
 // never passes for one of its own apps.
-func GroupIcon(c *ui.Context, members []GroupMember, size float32, o IconOpts) ui.Element {
-	p := design.Of(c)
+func GroupIcon(members []GroupMember, size float32, o IconOpts) ui.Element {
 	r := design.AppIconRadius(size)
 	if len(members) > 4 {
 		members = members[:4]
@@ -386,9 +386,11 @@ func GroupIcon(c *ui.Context, members []GroupMember, size float32, o IconOpts) u
 	pad := size * 0.14
 	gap := size * 0.07
 	cell := (size - 2*pad - gap) / 2
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(r).Background(p.Fill.Over(p.Raised)).Border(0.5, p.BorderStrong)
+	bg := style.LightDark(design.Light.Fill.Over(design.Light.Raised), design.Dark.Fill.Over(design.Dark.Raised))
+	border := style.LightDark(design.Light.BorderStrong, design.Dark.BorderStrong)
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(r), style.Background(bg), style.BorderWidth(0.5), style.BorderColor(border))
 	if o.Shadow {
-		IconShadow(c, box, size)
+		IconShadow(box, size)
 	}
 	// One row (two sites) sits in the middle, not along the top.
 	top := pad
@@ -399,27 +401,27 @@ func GroupIcon(c *ui.Context, members []GroupMember, size float32, o IconOpts) u
 		for i, m := range members {
 			x := pad + float32(i%2)*(cell+gap)
 			y := top + float32(i/2)*(cell+gap)
-			ui.Box(c.Key(i)).Absolute().Left(x).Top(y).Size(cell, cell).Children(func() {
-				AppIconOpts(c, m.PNG, m.Name, cell, IconOpts{})
+			ui.Box().Key(i).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(cell), style.Height(cell)).Children(func() {
+				AppIconOpts(m.PNG, m.Name, cell, IconOpts{})
 			})
 		}
 	})
 	return box.AccessHidden(true)
 }
 
-var placeholderGradients = [][2]ui.Color{
-	{ui.RGB(102, 157, 255), ui.RGB(40, 92, 232)},
-	{ui.RGB(156, 128, 255), ui.RGB(98, 60, 222)},
-	{ui.RGB(72, 214, 186), ui.RGB(18, 146, 132)},
-	{ui.RGB(255, 178, 92), ui.RGB(240, 106, 42)},
-	{ui.RGB(255, 120, 150), ui.RGB(218, 52, 98)},
-	{ui.RGB(150, 160, 178), ui.RGB(86, 96, 116)},
-	{ui.RGB(98, 206, 255), ui.RGB(20, 132, 214)},
-	{ui.RGB(160, 220, 110), ui.RGB(62, 158, 54)},
+var placeholderGradients = [][2]style.Color{
+	{style.RGB(102, 157, 255), style.RGB(40, 92, 232)},
+	{style.RGB(156, 128, 255), style.RGB(98, 60, 222)},
+	{style.RGB(72, 214, 186), style.RGB(18, 146, 132)},
+	{style.RGB(255, 178, 92), style.RGB(240, 106, 42)},
+	{style.RGB(255, 120, 150), style.RGB(218, 52, 98)},
+	{style.RGB(150, 160, 178), style.RGB(86, 96, 116)},
+	{style.RGB(98, 206, 255), style.RGB(20, 132, 214)},
+	{style.RGB(160, 220, 110), style.RGB(62, 158, 54)},
 }
 
 // PlaceholderColors returns the gradient a name's generated icon uses.
-func PlaceholderColors(name string) (top, bottom ui.Color) {
+func PlaceholderColors(name string) (top, bottom style.Color) {
 	h := fnv.New32a()
 	h.Write([]byte(strings.ToLower(strings.TrimSpace(name))))
 	g := placeholderGradients[int(h.Sum32()%uint32(len(placeholderGradients)))]
@@ -428,7 +430,7 @@ func PlaceholderColors(name string) (top, bottom ui.Color) {
 
 // Placeholder is the generated icon tile: a gradient squircle with an inner
 // highlight and a soft top gloss, as a real macOS icon.
-func Placeholder(c *ui.Context, name string, size float32) ui.Element {
+func Placeholder(name string, size float32) ui.Element {
 	top, bottom := PlaceholderColors(name)
 	letter := ""
 	for _, r := range strings.TrimSpace(name) {
@@ -438,16 +440,14 @@ func Placeholder(c *ui.Context, name string, size float32) ui.Element {
 		}
 	}
 	r := design.AppIconRadius(size)
-	return ui.Box(c).Size(size, size).Radius(r).Shrink(0).Clip().
-		Background(top.MixOklab(bottom, 0.5)).
+	return ui.Box().Style(style.Width(size), style.Height(size), style.Radius(r), style.NoShrink(true), style.Overflow(style.Clip), style.Background(top.MixOklab(bottom, 0.5))).
 		Children(func() {
-			ui.Row(c).Absolute().Fill().Center().Children(func() {
+			ui.Row().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				if letter == "" {
-					Glyph(c, icons.Globe, size*0.5, ui.RGB(255, 255, 255))
+					Glyph(icons.Globe, size*0.5, style.RGB(255, 255, 255))
 					return
 				}
-				ui.Text(c, letter).FontSize(size * 0.5).FontWeight(design.WeightBold).TextColor(ui.RGB(255, 255, 255)).
-					LetterSpacing(-size * 0.01)
+				ui.Text(letter).Style(style.FontSize(size*0.5), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(style.RGB(255, 255, 255)), style.LetterSpacing(-size*0.01))
 			})
 		}).AccessHidden(true)
 }
@@ -466,42 +466,42 @@ const (
 
 // IconBadge draws a status badge, sized for an icon of iconSize, at the
 // icon's top-right corner (call inside the icon's parent box).
-func IconBadge(c *ui.Context, kind BadgeKind, iconSize float32) {
+func IconBadge(kind BadgeKind, iconSize float32) {
 	if kind == BadgeNone {
 		return
 	}
-	p := design.Of(c)
 	s := max(18, iconSize*0.3)
-	var bg ui.Color
+	var bg style.Color
 	var ic *ui.SVG
 	switch kind {
 	case BadgeUpdate:
-		bg, ic = p.Accent, icons.ArrowUp
+		bg, ic = ldAccent, icons.ArrowUp
 	case BadgeWarning:
-		bg, ic = p.Warning, icons.Alert
+		bg, ic = style.LightDark(design.Light.Warning, design.Dark.Warning), icons.Alert
 	case BadgeFailed:
-		bg, ic = p.Danger, icons.Alert
+		bg, ic = style.LightDark(design.Light.Danger, design.Dark.Danger), icons.Alert
 	case BadgeLocked:
-		bg, ic = p.TextTertiary, icons.Lock
+		bg, ic = ldTextTertiary, icons.Lock
 	case BadgeDone:
-		bg, ic = p.Success, icons.Check
+		bg, ic = style.LightDark(design.Light.Success, design.Dark.Success), icons.Check
 	}
 	off := -s * 0.3
-	ui.Row(c).Absolute().Top(off).Right(off).Size(s, s).Radius(s/2).Center().
-		Background(bg).Border(2, p.Window).Children(func() {
-		Glyph(c, ic, s*0.48, ui.RGB(255, 255, 255))
-	}).AccessHidden(true)
+	winBg := style.LightDark(design.Light.Window, design.Dark.Window)
+	ui.Row().Style(style.Position(style.Absolute), style.Top(off), style.Right(off), style.Width(s), style.Height(s), style.Radius(s/2), style.Align(style.Center), style.Justify(style.Center), style.Background(bg), style.BorderWidth(2), style.BorderColor(winBg)).
+		Children(func() {
+			Glyph(ic, s*0.48, style.RGB(255, 255, 255))
+		}).AccessHidden(true)
 }
 
 // Glyph draws a Lucide icon size DIPs square in col. Decorative: hidden
 // from assistive technology (label the control that holds it).
-func Glyph(c *ui.Context, svg *ui.SVG, size float32, col ui.Color) ui.Element {
-	return ui.Icon(c, svg).FontSize(size).TextColor(col).Shrink(0).AccessHidden(true)
+func Glyph(svg *ui.SVG, size float32, col style.Color) ui.Element {
+	return ui.Icon(svg).Style(style.FontSize(size), style.TextColor(col), style.NoShrink(true)).AccessHidden(true)
 }
 
 // IconTint returns an icon's average color (its tint for scenes), or
 // the generated icon's color for name when there is no icon.
-func IconTint(png []byte, name string) ui.Color {
+func IconTint(png []byte, name string) style.Color {
 	if a := artFor(png); a != nil && a.tint.A > 0 {
 		return a.tint
 	}

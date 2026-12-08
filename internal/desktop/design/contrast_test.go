@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
-func lum(c ui.Color) float64 {
+func lum(c style.Color) float64 {
 	ch := func(v uint8) float64 {
 		s := float64(v) / 255
 		if s <= 0.03928 {
@@ -18,7 +18,7 @@ func lum(c ui.Color) float64 {
 	return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
 }
 
-func contrast(fg, bg ui.Color) float64 {
+func contrast(fg, bg style.Color) float64 {
 	fg = fg.Over(bg)
 	a, b := lum(fg), lum(bg)
 	if a < b {
@@ -32,8 +32,8 @@ func contrast(fg, bg ui.Color) float64 {
 // copy) and for the accent fill against its label (UI components).
 func TestTextContrast(t *testing.T) {
 	for name, p := range map[string]*Palette{"light": &Light, "dark": &Dark} {
-		for sname, bg := range map[string]ui.Color{"chrome": p.Chrome, "canvas": p.Window, "raised": p.Raised, "overlay": p.Overlay} {
-			check := func(role string, fg ui.Color, min float64) {
+		for sname, bg := range map[string]style.Color{"chrome": p.Chrome, "canvas": p.Window, "raised": p.Raised, "overlay": p.Overlay} {
+			check := func(role string, fg style.Color, min float64) {
 				if r := contrast(fg, bg); r < min {
 					t.Errorf("%s %s on %s: %.2f:1, want ≥ %.1f:1", name, role, sname, r, min)
 				}

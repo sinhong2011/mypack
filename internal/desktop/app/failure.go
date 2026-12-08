@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -80,59 +81,59 @@ func (a *App) fixesFor(e *domain.Error, projectID string, retry func()) []fix {
 // failureBody draws a failure at the current indent: what happened, the
 // fixes (or the remediation when no button covers it), then Details.
 // jobID, when set, gives the log its tail.
-func (a *App) failureBody(c *ui.Context, e *domain.Error, jobID string, fixes []fix) {
-	p := design.Of(c)
+func (a *App) failureBody(e *domain.Error, jobID string, fixes []fix) {
+	ldSunken := s.LightDark(design.Light.Sunken, design.Dark.Sunken)
 	if e == nil {
 		e = &domain.Error{Code: "BUILD_FAILED"}
 	}
-	ui.Column(c.Key("failure")).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, plainError(e)).FontSize(13).TextColor(p.Text).LineHeight(1.35)
+	ui.Column().Key("failure").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Text(plainError(e)).Style(s.FontSize(13), s.TextColor(ldText), s.LineHeight(1.35))
 		if len(fixes) > 0 {
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 				for i, f := range fixes {
-					if kit.Button(c.Key(i), f.label, kit.ButtonOpts{Size: 26}).Clicked() {
-						f.run()
-					}
+					run := f.run
+					kit.Button(f.label, kit.ButtonOpts{Size: 26}).Key(i).OnClick(run)
 				}
 			})
 		}
 		if e.Remediation != "" && (len(fixes) == 0 || len(fixes) == 1 && fixes[0].label == T("action.retry")) {
-			ui.Text(c, e.Remediation).FontSize(design.FontSmall).TextColor(p.TextSecondary).LineHeight(1.35)
+			ui.Text(e.Remediation).Style(s.FontSize(design.FontSmall), s.TextColor(ldTextSec), s.LineHeight(1.35))
 		}
 		// Details, folded away.
 		key := "fail-details:" + jobID + e.Code
-		open := a.logOpen[key]
-		kit.Disclosure(c.Key("details"), &open, T("fail.details"), "").Margin(0, -8)
-		a.logOpen[key] = open
-		if !open {
-			return
-		}
-		ui.Column(c.Key("detail")).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, e.Code).FontSize(design.FontSmall).TextColor(p.TextSecondary).Font(kit.MonoFont).Selectable()
-			cause := strings.TrimSpace(e.Cause)
-			tail := a.logTail(jobID, 12)
-			if e.Code == "PROJECT_BUILD_FAILED" && cause != "" {
-				tail, cause = cause, "" // its last lines are the cause
-			}
-			if cause != "" {
-				ui.Text(c, cause).FontSize(design.FontSmall).TextColor(p.TextSecondary).LineHeight(1.35).Selectable()
-			}
-			if tail != "" {
-				ui.Box(c.Key("tail")).FillWidth().Radius(8).Background(p.Sunken).Children(func() {
-					ui.ScrollHorizontal(c).FillWidth().Children(func() {
-						ui.Column(c).Padding(10, 40, 10, 12).Gap(2).Selectable().Children(func() {
-							for i, l := range strings.Split(tail, "\n") {
-								ui.Text(c.Key(i), l).Font(kit.MonoFont).FontSize(11).TextColor(p.TextSecondary).SingleLine()
-							}
+		open := ui.NewSignal(a.logOpen[key])
+		v := open.Peek()
+		kit.Disclosure(&v, T("fail.details"), "").Key("details").Style(s.Margin(0, -8)).OnClick(func() {
+			next := !open.Peek()
+			a.logOpen[key] = next
+			open.Set(next)
+		})
+		ui.Show(open.Get, func() {
+			ui.Column().Key("detail").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Text(e.Code).Style(s.FontSize(design.FontSmall), s.TextColor(ldTextSec), s.Font(kit.MonoFont)).Selectable()
+				cause := strings.TrimSpace(e.Cause)
+				tail := a.logTail(jobID, 12)
+				if e.Code == "PROJECT_BUILD_FAILED" && cause != "" {
+					tail, cause = cause, "" // its last lines are the cause
+				}
+				if cause != "" {
+					ui.Text(cause).Style(s.FontSize(design.FontSmall), s.TextColor(ldTextSec), s.LineHeight(1.35)).Selectable()
+				}
+				if tail != "" {
+					ui.Box().Key("tail").Style(s.Width(s.Fill), s.Radius(8), s.Background(ldSunken)).Children(func() {
+						ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
+							ui.Column().Style(s.Padding(10, 40, 10, 12), s.Gap(2)).Selectable().Children(func() {
+								for i, l := range strings.Split(tail, "\n") {
+									ui.Text(l).Key(i).Style(s.Font(kit.MonoFont), s.FontSize(11), s.TextColor(ldTextSec), s.SingleLine(true))
+								}
+							})
+						})
+						ui.Box().Style(s.Position(s.Absolute), s.Top(4), s.Right(4)).Children(func() {
+							kit.CopyButton(tail, T("common.copy")).Key("copy")
 						})
 					})
-					ui.Box(c).Absolute().Top(4).Right(4).Children(func() {
-						if kit.CopyButton(c.Key("copy"), tail, T("common.copy")) {
-							a.toast(T("common.copied"), "", 1)
-						}
-					})
-				})
-			}
+				}
+			})
 		})
 	})
 }

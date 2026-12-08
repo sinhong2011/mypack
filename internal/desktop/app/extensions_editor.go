@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -72,7 +73,8 @@ func (a *App) openExtEditor(id string) {
 	st, saved := newEditorState(string(b))
 	a.ext.edit = extEditor{open: true, id: id, st: st, saved: saved}
 	a.ext.detail.open = false
-	pageScroll = ui.ScrollState{}
+	pageScroll.ScrollTo(0, 0)
+	a.bump()
 }
 
 // newExtension opens the editor on a template.
@@ -80,6 +82,7 @@ func (a *App) newExtension() {
 	st, saved := newEditorState(newScriptTemplate)
 	saved.Reset("") // nothing saved yet: everything is a change
 	a.ext.edit = extEditor{open: true, st: st, saved: saved}
+	a.bump()
 }
 
 func (ed *extEditor) modified() bool {
@@ -90,9 +93,11 @@ func (ed *extEditor) modified() bool {
 func (a *App) closeExtEditor(force bool) {
 	if !force && a.ext.edit.modified() {
 		a.ext.edit.leave = true
+		a.bump()
 		return
 	}
 	a.ext.edit = extEditor{}
+	a.bump()
 }
 
 // recheck parses the header again when the text changed, and marks its
@@ -144,6 +149,7 @@ func (a *App) saveExtEditor() {
 		return
 	}
 	ed.busy, ed.err = true, ""
+	a.bump()
 	src := ed.st.Buffer.String()
 	st := a.extStore()
 	o := userscript.InstallOptions{}
@@ -161,6 +167,7 @@ func (a *App) saveExtEditor() {
 			ed.busy = false
 			if err != nil {
 				ed.err = err.Error()
+				a.bump()
 				return
 			}
 			isNew := ed.id == ""
@@ -168,38 +175,44 @@ func (a *App) saveExtEditor() {
 			ed.saved.Reset(src)
 			ed.st.Buffer.MarkSaved()
 			ed.diff = nil
+			ed.st.Refresh()
 			a.reloadInstalledExtensions()
 			if isNew {
 				a.toast(T("ext.installed.toast", "name", e.Name), T("ext.restartHint"), 1)
 			} else {
 				a.toast(T("ext.editor.saved", "name", e.Name), T("ext.restartHint"), 1)
 			}
+			a.bump()
 		})
 	}()
 }
 
 // extEditorToolbar: Revert and Save, at the right of the toolbar.
-func (a *App) extEditorToolbar(c *ui.Context) {
+func (a *App) extEditorToolbar() {
 	ed := &a.ext.edit
 	mod := ed.modified()
 	if ed.id != "" && mod {
-		if kit.Button(c.Key("revert"), T("ext.editor.revert"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ToolbarControl}).Clicked() {
+		kit.Button(T("ext.editor.revert"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ToolbarControl}).Key("revert").OnClick(func() {
 			ed.st.Buffer.Set(ed.saved.String())
-		}
+			ed.st.Refresh()
+			a.bump()
+		})
 	}
 	block := a.saveBlocker()
 	label := T("ext.editor.save")
 	if ed.id == "" {
 		label = T("ext.editor.install")
 	}
-	b := kit.Button(c.Key("save"), label, kit.ButtonOpts{Variant: kit.Primary, Size: design.ToolbarControl, Icon: icons.Check,
-		Loading: ed.busy, Disabled: !mod || block != "", Hotkey: "mod+s"})
+	b := kit.Button(label, kit.ButtonOpts{Variant: kit.Primary, Size: design.ToolbarControl, Icon: icons.Check,
+		Loading: ed.busy, Disabled: !mod || block != "", Hotkey: "mod+s"}).Key("save").OnClick(func() {
+		a.saveExtEditor()
+	})
 	if block != "" {
 		b.Tooltip(block)
 	}
-	if b.Clicked() || c.Shortcut(ui.Cmd, ui.KeyS) {
+	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		a.saveExtEditor()
-	}
+	})
 }
 
 func (a *App) extEditorTitle() (string, string) {
@@ -218,26 +231,28 @@ func (a *App) extEditorTitle() (string, string) {
 	return name, sub
 }
 
-func (a *App) extEditorView(c *ui.Context) {
+func (a *App) extEditorView() {
+	c := ui.Current()
 	ed := &a.ext.edit
 	ed.recheck()
-	p := design.Of(c)
-	ui.Column(c.Key("ext-editor")).Grow(1).Basis(0).MinHeight(0).Gap(10).
-		Padding(design.TitleBarH+8, design.PageGutter, 16, design.PageGutter).Children(func() {
-		a.extEditorSummary(c)
+	p := design.Of()
+	ui.Column().Key("ext-editor").Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(10), s.Padding(design.TitleBarH+8, design.PageGutter, 16, design.PageGutter)).Children(func() {
+		a.extEditorSummary()
 		if e := a.installedByID(ed.id); e != nil && !e.Edited && a.hubFor(*e) != nil {
-			kit.Note(c, icons.Info, T("ext.editor.reviewedNote"), kit.ToneNeutral)
+			kit.Note(icons.Info, T("ext.editor.reviewedNote"), kit.ToneNeutral)
 		}
 		if ed.err != "" {
-			kit.Note(c, icons.Error, ed.err, kit.ToneDanger)
+			kit.Note(icons.Error, ed.err, kit.ToneDanger)
 		} else if msg := a.saveBlocker(); msg != "" && ed.modified() {
-			kit.Note(c, icons.Warning, msg, kit.ToneWarning)
+			kit.Note(icons.Warning, msg, kit.ToneWarning)
 		}
 		// Code | Changes
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.Segmented(c.Key("tab"), &ed.tab, []string{T("ext.editor.code"), T("ext.editor.changes")}, true)
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			kit.Segmented(&ed.tab, []string{T("ext.editor.code"), T("ext.editor.changes")}, true).Key("tab").OnChange(func() {
+				c.Post(func() { a.bump() })
+			})
 			pos := ed.st.CursorPos()
-			ui.Spacer(c)
+			ui.Spacer()
 			var errs, warns int
 			for _, pr := range ed.probs {
 				if pr.Warning {
@@ -251,52 +266,54 @@ func (a *App) extEditorView(c *ui.Context) {
 				if errs > 0 {
 					tone = kit.ToneDanger
 				}
-				kit.StatusPill(c, T("ext.editor.problems", "n", errs+warns), tone)
+				kit.StatusPill(T("ext.editor.problems", "n", errs+warns), tone)
 			}
-			ui.Text(c, T("ext.editor.cursor", "line", pos.Line+1, "col", pos.Col+1)).FontSize(design.FontCaption).TextColor(p.TextTertiary)
-			ui.Text(c, "JavaScript").FontSize(design.FontCaption).TextColor(p.TextTertiary)
+			ui.Text(T("ext.editor.cursor", "line", pos.Line+1, "col", pos.Col+1)).Style(s.FontSize(design.FontCaption), s.TextColor(p.TextTertiary))
+			ui.Text("JavaScript").Style(s.FontSize(design.FontCaption), s.TextColor(p.TextTertiary))
 		})
-		frame := ui.Box(c.Key("frame")).Grow(1).Basis(0).MinHeight(0).Radius(design.RadiusCard).Border(0.5, p.GroupBorder).Clip()
+		frame := ui.Box().Key("frame").Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Radius(design.RadiusCard), s.BorderWidth(0.5), s.BorderColor(p.GroupBorder), s.Overflow(s.Clip))
 		frame.Children(func() {
 			if ed.tab == 1 {
 				if !ed.modified() {
-					kit.EmptyState(c, icons.Check, T("ext.editor.noChanges"), T("ext.editor.noChanges.body"), nil)
+					kit.EmptyState(icons.Check, T("ext.editor.noChanges"), T("ext.editor.noChanges.body"), nil)
 					return
 				}
 				if ed.diff == nil {
 					ed.diff = &editor.DiffState{Old: ed.saved, New: ed.st.Buffer, Layout: editor.DiffUnified}
 				}
-				editor.DiffView(c.Key("diff"), ed.diff).Fill()
+				editor.DiffView(ed.diff).Key("diff").Style(s.Width(s.Fill), s.Height(s.Fill))
 				return
 			}
-			editor.View(c.Key("code"), ed.st).Fill()
+			editor.View(ed.st).Key("code").Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
-	if c.Shortcut(ui.Cmd, ui.KeyF) && ed.tab == 0 {
-		ed.st.Run(editor.Find)
-	}
-	a.extLeaveSheet(c)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if ed.tab == 0 {
+			ed.st.Run(editor.Find)
+		}
+	})
+	a.extLeaveSheet()
 }
 
 // extEditorSummary sums up the header as it is typed.
-func (a *App) extEditorSummary(c *ui.Context) {
+func (a *App) extEditorSummary() {
 	ed := &a.ext.edit
 	m := ed.meta
-	p := design.Of(c)
-	ui.Row(c).Gap(14).AlignItems(ui.Center).Padding(10, 14).Radius(design.RadiusCard).Background(p.Raised).Border(0.5, p.GroupBorder).Children(func() {
+	p := design.Of()
+	ui.Row().Style(s.Gap(14), s.Align(s.Center), s.Padding(10, 14), s.Radius(design.RadiusCard), s.Background(p.Raised), s.BorderWidth(0.5), s.BorderColor(p.GroupBorder)).Children(func() {
 		name := m.Name
 		if name == "" {
 			name = "?"
 		}
-		kit.Placeholder(c, name, 34)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine()
+		kit.Placeholder(name, 34)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(name).Style(s.FontSize(design.FontBody), s.FontWeight(s.Weight(design.WeightSemibold)), s.TextColor(p.Text), s.SingleLine(true))
 				if m.Version != "" {
-					ui.Text(c, m.Version).FontSize(design.FontCaption).TextColor(p.TextTertiary)
+					ui.Text(m.Version).Style(s.FontSize(design.FontCaption), s.TextColor(p.TextTertiary))
 				}
 				if e := a.installedByID(ed.id); e != nil && e.Edited {
-					kit.StatusPill(c, T("ext.editor.editedPill"), kit.ToneAccent)
+					kit.StatusPill(T("ext.editor.editedPill"), kit.ToneAccent)
 				}
 			})
 			var parts []string
@@ -307,26 +324,34 @@ func (a *App) extEditorSummary(c *ui.Context) {
 			if m.RunAt != "" {
 				parts = append(parts, runAtLabel(m.RunAt))
 			}
-			ui.Text(c, strings.Join(parts, "   ·   ")).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+			ui.Text(strings.Join(parts, "   ·   ")).Style(s.FontSize(design.FontCaption), s.TextColor(p.TextSecondary), s.SingleLine(true))
 		})
 	})
 }
 
 // extLeaveSheet asks before unsaved changes are thrown away.
-func (a *App) extLeaveSheet(c *ui.Context) {
+func (a *App) extLeaveSheet() {
 	ed := &a.ext.edit
 	if !ed.leave {
 		return
 	}
-	kit.Sheet(c.Key("ext-leave"), &ed.leave, 420, func() {
-		kit.SheetHeader(c, T("ext.editor.leave.title"), nil)
-		kit.SheetBody(c, T("ext.editor.leave.body"))
-		ok, cancel := kit.SheetFooter(c, T("common.cancel"), T("ext.editor.leave.discard"), kit.Danger, false, false)
-		if cancel {
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && ed.leave {
 			ed.leave = false
+			a.bump()
 		}
-		if ok {
+	})
+	kit.Sheet(open, 420, func() {
+		kit.SheetHeader(T("ext.editor.leave.title"), nil)
+		kit.SheetBody(T("ext.editor.leave.body"))
+		kit.SheetFooter(T("common.cancel"), T("ext.editor.leave.discard"), kit.Danger, false, false, func() {
+			ed.leave = false
+			open.Set(false)
+			a.bump()
+		}, func() {
+			open.Set(false)
 			a.closeExtEditor(true)
-		}
+		})
 	})
 }

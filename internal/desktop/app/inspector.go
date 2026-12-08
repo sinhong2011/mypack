@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -52,53 +53,59 @@ func (a *App) inspectorNarrow() bool {
 	return a.toolbarW > 0 && (a.toolbarW < inspectorNarrow-design.SidebarWidth-design.CanvasInset || a.toolbarW-a.inspectorWidth() < inspectorPreviewMin)
 }
 
-func (a *App) previewInspector(c *ui.Context, preview, inspector, footer func(), head ...func()) {
-	p := design.Of(c)
+func (a *App) previewInspector(preview, inspector, footer func(), head ...func()) {
+	p := design.Of()
 	// One column when the preview would get less than ~460 pt beside the
 	// inspector (or the window is under ~960 pt): never clip the inspector.
 	narrow := a.inspectorNarrow()
 	if narrow {
-		ui.Scroll(c).Grow(1).Basis(0).ScrollbarInsets(design.TitleBarH, 0, 0).TrackScroll(&pageScroll).Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(design.TitleBarH+12, 24, 32, 24).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(560).Gap(24).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Basis(0)).ScrollbarInsets(s.Edges{Top: design.TitleBarH}).TrackScroll(pageScroll).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(design.TitleBarH+12, 24, 32, 24)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(560), s.Gap(24)).Children(func() {
 					preview()
-					ui.Box(c).Height(1).FillWidth().Background(p.Divider)
+					ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(p.Divider))
 					for _, h := range head {
 						h()
 					}
 					inspector()
 					if footer != nil {
-						ui.Column(c).Gap(10).Children(footer)
+						ui.Column().Style(s.Gap(10)).Children(footer)
 					}
 				})
 			})
 		})
 		return
 	}
-	ui.Row(c).Absolute().Fill().AlignItems(ui.Stretch).Children(func() {
+	inspW := ui.NewSignal(a.inspectorWidth())
+	ui.Row().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		// The preview: centred in the space left of the inspector.
-		sc := ui.Scroll(c).Grow(1).Basis(0).MinWidth(0).ScrollbarInsets(design.TitleBarH, 0, 0).TrackScroll(&pageScroll)
+		sc := ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).ScrollbarInsets(s.Edges{Top: design.TitleBarH}).TrackScroll(pageScroll)
 		a.previewBox = sc.Bounds()
 		sc.Children(func() {
-			ui.Column(c).FillWidth().MinHeightPercent(100).AlignItems(ui.Center).Padding(design.TitleBarH+12, 32, 32, 32).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(720).Grow(1).Gap(0).AlignItems(ui.Center).Children(preview)
+			ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Percent(100)), s.Align(s.Center), s.Padding(design.TitleBarH+12, 32, 32, 32)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(720), s.Grow(1), s.Gap(0), s.Align(s.Center)).Children(preview)
 			})
 		})
 		// The inspector: a hairline, its own scroll, a pinned footer.
-		ui.Column(c).Width(a.inspectorWidth()).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.Divider).Children(func() {
-			a.inspectorResize(c)
+		ui.Column().Style(
+			s.Width(func() s.Length { return s.Px(inspW.Get()) }),
+			s.NoShrink(true),
+			s.BorderColor(p.Divider),
+			s.BorderWidth(0, 0, 0, 1),
+		).Children(func() {
+			a.inspectorResize(inspW)
 			top, inset := design.TitleBarH+12, design.TitleBarH
 			if len(head) > 0 {
 				// Pinned under the title bar, level with the preview's first row.
-				ui.Column(c.Key("head")).Padding(design.TitleBarH+12, 20, 12, 20).Children(head[0])
+				ui.Column().Key("head").Style(s.Padding(design.TitleBarH+12, 20, 12, 20)).Children(head[0])
 				top, inset = 4, 0
 			}
-			ui.Scroll(c.Key("inspector:"+string(a.section)+a.projectID)).Grow(1).Basis(0).ScrollbarInsets(inset, 0, 0).Children(func() {
+			ui.ScrollView().Key("inspector:"+string(a.section)+a.projectID).Style(s.Grow(1), s.Basis(0)).ScrollbarInsets(s.Edges{Top: inset}).Children(func() {
 				// Its first heading lines up with the preview's first row.
-				ui.Column(c).FillWidth().Gap(22).Padding(top, 20, 24, 20).Children(inspector)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(22), s.Padding(top, 20, 24, 20)).Children(inspector)
 			})
 			if footer != nil {
-				ui.Column(c).Gap(10).Padding(14, 20, 18, 20).BorderWidth(1, 0, 0, 0).BorderColor(p.Divider).Children(footer)
+				ui.Column().Style(s.Gap(10), s.Padding(14, 20, 18, 20), s.BorderColor(p.Divider), s.BorderWidth(1, 0, 0, 0)).Children(footer)
 			}
 		})
 	})
@@ -106,22 +113,58 @@ func (a *App) previewInspector(c *ui.Context, preview, inspector, footer func(),
 
 // inspectorResize is the settings column's left edge: drag to resize,
 // double-click to restore the default width.
-func (a *App) inspectorResize(c *ui.Context) {
-	p := design.Of(c)
-	edge := ui.Box(c.Key("insp-resize")).Absolute().Left(-inspectorResizeGrip / 2).Top(0).Width(inspectorResizeGrip).FillHeight().
-		Cursor(ui.CursorResizeEW).Role(ui.RoleSeparator).Label(T("inspector.resize"))
-	if edge.Hovered() || a.inspDrag {
-		edge.Background(p.Accent)
-	}
-	dx, _, held := edge.Dragged()
-	if held && dx != 0 {
-		a.setInspectorWidth(a.inspectorWidth() - dx)
-	}
-	if edge.DoubleClicked() {
-		a.ui.InspectorWidth = 0
-		a.ui.save()
-	} else if a.inspDrag && !held {
-		a.ui.save()
-	}
-	a.inspDrag = held
+func (a *App) inspectorResize(inspW *ui.Signal[float32]) {
+	p := design.Of()
+	dragging := ui.NewSignal(a.inspDrag)
+	var startX, startW float32
+	edge := ui.Box().Key("insp-resize").Style(
+		s.Position(s.Absolute),
+		s.Left(-inspectorResizeGrip/2),
+		s.Top(0),
+		s.Width(inspectorResizeGrip),
+		s.Height(s.Fill),
+		s.Cursor(s.CursorResizeEW),
+		s.Hover(s.Background(p.Accent)),
+		s.Dynamic(func() s.Attr {
+			if dragging.Get() {
+				return s.Background(p.Accent)
+			}
+			return s.Attr{}
+		}),
+	).Role(ui.RoleSeparator).Label(T("inspector.resize"))
+	edge.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			if ev.Clicks >= 2 {
+				a.inspDrag = false
+				dragging.Set(false)
+				a.ui.InspectorWidth = 0
+				a.ui.save()
+				inspW.Set(a.inspectorWidth())
+				a.bump()
+				return
+			}
+			startX = ev.Window.X
+			startW = a.inspectorWidth()
+			a.inspDrag = true
+			dragging.Set(true)
+		case ui.PointerMove:
+			if !a.inspDrag {
+				return
+			}
+			dx := ev.Window.X - startX
+			a.setInspectorWidth(startW - dx)
+			inspW.Set(a.inspectorWidth())
+		case ui.PointerRelease, ui.PointerCancel:
+			if a.inspDrag {
+				a.inspDrag = false
+				dragging.Set(false)
+				a.ui.save()
+				a.bump()
+			}
+		}
+	})
 }

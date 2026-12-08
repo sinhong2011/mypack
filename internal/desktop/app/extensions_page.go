@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/catalog"
@@ -21,138 +22,162 @@ import (
 // with the three ways to add one (address, file, write it).
 
 // extToolbar is the page's primary action, where New App is elsewhere.
-func (a *App) extToolbar(c *ui.Context) {
+func (a *App) extToolbar() {
 	if a.ext.edit.open {
-		a.extEditorToolbar(c)
+		a.extEditorToolbar()
 		return
 	}
-	if kit.NewPill(c.Key("tb-ext"), T("ext.add.title"), "", a.toolbarW > 0 && a.toolbarW < 700).Clicked() {
+	kit.NewPill(T("ext.add.title"), "", a.toolbarW > 0 && a.toolbarW < 700).Key("tb-ext").OnClick(func() {
 		a.ext.adding = true
-	}
+		a.bump()
+	})
 }
 
-func (a *App) extensionsView(c *ui.Context) {
+func (a *App) extensionsView() {
+	if a.ext.querySig == nil {
+		a.ext.querySig = ui.NewSignal(a.ext.query)
+	}
+	if a.ext.tabSig == nil {
+		a.ext.tabSig = ui.NewSignal(a.ext.tab)
+	}
 	// Installs, updates and removals elsewhere (the CLI, another window)
 	// show here as soon as the store's index changes.
 	if !a.ext.loaded || !a.extStore().Modified().Equal(a.ext.indexMod) {
 		a.reloadInstalledExtensions()
 	}
 	if a.ext.edit.open {
-		a.extEditorView(c)
+		a.extEditorView()
 		return
 	}
-	page(c, func() {
-		a.extTabsRow(c)
-		body := ui.Column(c.Key(fmt.Sprint("tab", a.ext.tab))).Gap(24)
-		kit.TabSwap(body, a.ext.tabDir).Children(func() {
-			if a.ext.tab == 0 {
-				a.extInstalledTab(c)
-			} else {
-				a.extHubTab(c)
-			}
+	page(func() {
+		a.extTabsRow()
+		// A tab change remakes only the tab body, not the page (a.bump
+		// would), so the body keeps a parent that was on screen and its
+		// TabSwap Enter plays, and the pill's thumb glides.
+		ui.DynamicOn(a.ext.tabSig.Get, func(tab int) {
+			body := ui.Column().Key(fmt.Sprint("tab", tab)).Style(style.Gap(24))
+			kit.TabSwap(body, a.ext.tabDir).Children(func() {
+				if tab == 0 {
+					a.extInstalledTab()
+				} else {
+					a.extHubTab()
+				}
+			})
 		})
 	})
-	a.extAddSheet(c)
-	a.extReviewSheet(c)
-	a.extDetailSheet(c)
+	a.extAddSheet()
+	a.extReviewSheet()
+	a.extDetailSheet()
 }
 
 // extTabsRow: the tabs, and the search of the tab shown.
-func (a *App) extTabsRow(c *ui.Context) {
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+func (a *App) extTabsRow() {
+	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 		segs := []kit.PillSegment{
 			{Label: T("ext.tab.installed"), Count: fmt.Sprint(len(a.ext.installed))},
 			{Label: T("ext.tab.hub"), Count: fmt.Sprint(len(a.ext.hub))},
 		}
-		was := a.ext.tab
-		if kit.PillSegmented(c.Key("tabs"), &a.ext.tab, segs, T("nav.extensions"), true) {
+		kit.PillSegmented(&a.ext.tab, segs, T("nav.extensions"), true, func(next int) {
 			a.ext.tabDir = 1
-			if a.ext.tab < was {
+			if next < a.ext.tabSig.Peek() {
 				a.ext.tabDir = -1
 			}
-		}
-		ui.Spacer(c)
-		ph := T("ext.search.installed")
-		if a.ext.tab == 1 {
-			ph = T("ext.search.hub")
-		}
-		kit.SearchField(c.Key("q"), &a.ext.query, ph, nil, 260)
+			a.ext.tabSig.Set(next) // no bump: see extensionsView
+		})
+		ui.Spacer()
+		ui.DynamicOn(a.ext.tabSig.Get, func(tab int) {
+			ph := T("ext.search.installed")
+			if tab == 1 {
+				ph = T("ext.search.hub")
+			}
+			kit.SearchField(a.ext.querySig, ph, nil, 260).Key("q")
+		})
 	})
 }
 
 // ---- Installed -------------------------------------------------------------------
 
-func (a *App) extInstalledTab(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) extInstalledTab() {
+	p := design.Of()
 	if len(a.ext.installed) == 0 {
-		kit.EmptyState(c, icons.Puzzle, T("ext.empty.title"), T("ext.empty.body"), func() {
-			if kit.Button(c.Key("browse"), T("ext.empty.browse"), kit.ButtonOpts{Variant: kit.Primary}).Clicked() {
+		kit.EmptyState(icons.Puzzle, T("ext.empty.title"), T("ext.empty.body"), func() {
+			kit.Button(T("ext.empty.browse"), kit.ButtonOpts{Variant: kit.Primary}).Key("browse").OnClick(func() {
 				a.ext.tab, a.ext.tabDir = 1, 1
-			}
-			if kit.Button(c.Key("add"), T("ext.add.title"), kit.ButtonOpts{Icon: icons.Plus}).Clicked() {
+				a.ext.tabSig.Set(1)
+				a.bump() // remakes the pill on the new tab
+			})
+			kit.Button(T("ext.add.title"), kit.ButtonOpts{Icon: icons.Plus}).Key("add").OnClick(func() {
 				a.ext.adding = true
-			}
+				a.bump()
+			})
 		})
 		return
 	}
-	var shown []userscript.Entry
-	on := 0
-	for _, e := range a.ext.installed {
-		if e.Enabled {
-			on++
-		}
-		m := a.ext.metas[e.ID]
-		if extMatches(a.ext.query, e.Name, e.Description, strings.Join(m.Sites(), " ")) {
-			shown = append(shown, e)
-		}
-	}
-	kit.Note(c, icons.Info, T("ext.runtimeNote"), kit.ToneNeutral)
-	ui.Column(c.Key("installed")).Gap(8).Children(func() {
-		kit.Eyebrow(c, T("ext.installed.count", "on", on, "n", len(a.ext.installed))).Padding(0, 2)
-		if len(shown) == 0 {
-			ui.Text(c, T("ext.search.none")).FontSize(design.FontBody).TextColor(p.TextSecondary).Padding(8, 2)
-			return
-		}
-		kit.GroupBox(c).Children(func() {
-			for _, e := range shown {
-				a.extInstalledRow(c.Key(e.ID), e)
+	kit.Note(icons.Info, T("ext.runtimeNote"), kit.ToneNeutral)
+	ui.Dynamic(func() {
+		q := a.ext.querySig.Get()
+		a.ext.query = q
+		var shown []userscript.Entry
+		on := 0
+		for _, e := range a.ext.installed {
+			if e.Enabled {
+				on++
 			}
+			m := a.ext.metas[e.ID]
+			if extMatches(q, e.Name, e.Description, strings.Join(m.Sites(), " ")) {
+				shown = append(shown, e)
+			}
+		}
+		ui.Column().Key("installed").Style(style.Gap(8)).Children(func() {
+			kit.Eyebrow(T("ext.installed.count", "on", on, "n", len(a.ext.installed))).Style(style.Padding(0, 2))
+			if len(shown) == 0 {
+				ui.Text(T("ext.search.none")).Style(style.FontSize(design.FontBody), style.TextColor(p.TextSecondary), style.Padding(8, 2))
+				return
+			}
+			kit.GroupBox().Children(func() {
+				for _, e := range shown {
+					a.extInstalledRow(e)
+				}
+			})
 		})
 	})
 }
 
 // extInstalledRow: the whole row opens Details; the switch turns it on or
 // off where it is.
-func (a *App) extInstalledRow(c *ui.Context, e userscript.Entry) {
-	p := design.Of(c)
+func (a *App) extInstalledRow(e userscript.Entry) {
+	p := design.Of()
 	m := a.ext.metas[e.ID]
-	row := ui.ButtonBase(c).Label(e.Name).Row().Justify(ui.Start).Padding(12, 14).Gap(12).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Transition(design.Transition(c))
-	if row.Hovered() {
-		row.Background(p.Fill)
-	}
+	row := ui.ButtonBase().Key(e.ID).Label(e.Name).Style(
+		style.Direction(style.Horizontal), style.Justify(style.Start),
+		style.Padding(12, 14), style.Gap(12), style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(p.Fill)),
+		design.Transition(),
+	)
 	row.Children(func() {
-		kit.Placeholder(c, e.Name, 38)
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				name := ui.Text(c, e.Name).FontSize(design.FontBody).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine()
+		kit.Placeholder(e.Name, 38)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(7), style.Align(style.Center)).Children(func() {
+				nameColor := p.Text
 				if !e.Enabled {
-					name.TextColor(p.TextSecondary)
+					nameColor = p.TextSecondary
 				}
+				ui.Text(e.Name).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(nameColor), style.SingleLine(true))
 				if e.Version != "" {
-					ui.Text(c, e.Version).FontSize(design.FontCaption).TextColor(p.TextTertiary)
+					ui.Text(e.Version).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextTertiary))
 				}
 			})
 			if e.Description != "" {
-				ui.Text(c, e.Description).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine()
+				ui.Text(e.Description).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.SingleLine(true))
 			}
 			scope := T("ext.scope.all")
 			if len(e.Apps) > 0 {
 				scope = T("ext.scope.some", "n", len(e.Apps))
 			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.Glyph(c, icons.Globe, 12, p.TextTertiary)
-				ui.Text(c, sitesLabel(m.Sites())+"  ·  "+scope).FontSize(design.FontCaption).TextColor(p.TextTertiary).SingleLine().MinWidth(0)
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				kit.Glyph(icons.Globe, 12, p.TextTertiary)
+				ui.Text(sitesLabel(m.Sites())+"  ·  "+scope).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextTertiary), style.SingleLine(true), style.MinWidth(0))
 				// Where the file stands, in words: the Hub's exact file, a
 				// changed copy, or behind the Hub. Nothing for the rest.
 				where, tone := "", p.TextTertiary
@@ -165,176 +190,208 @@ func (a *App) extInstalledRow(c *ui.Context, e userscript.Entry) {
 					where, tone = T("ext.badge.update"), p.AccentText
 				}
 				if where != "" {
-					ui.Text(c, "·").FontSize(design.FontCaption).TextColor(p.TextTertiary)
+					ui.Text("·").Style(style.FontSize(design.FontCaption), style.TextColor(p.TextTertiary))
 					if a.extVerified(e) {
-						kit.Glyph(c, icons.Shield, 12, p.TextTertiary)
+						kit.Glyph(icons.Shield, 12, p.TextTertiary)
 					}
-					ui.Text(c, where).FontSize(design.FontCaption).TextColor(tone).SingleLine()
+					ui.Text(where).Style(style.FontSize(design.FontCaption), style.TextColor(tone), style.SingleLine(true))
 				}
 			})
 		})
 		if a.extBusy(e.ID) {
-			kit.Spinner(c, 14, p.TextSecondary)
+			kit.Spinner(14, p.TextSecondary)
 		}
 		on := e.Enabled
-		kit.Switch(c.Key("on"), &on, T("ext.enabled", "name", e.Name))
-		if on != e.Enabled {
+		kit.Switch(&on, T("ext.enabled", "name", e.Name)).Key("on").OnChange(func() {
 			a.setExtEnabled(e.ID, on)
-		}
-		kit.Glyph(c, icons.ChevronRt, 14, p.TextTertiary)
+		})
+		kit.Glyph(icons.ChevronRt, 14, p.TextTertiary)
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.openExtDetail(e.ID, "")
-	}
+	})
 }
 
 // ---- Hub -------------------------------------------------------------------------
 
-func (a *App) extHubTab(c *ui.Context) {
-	p := design.Of(c)
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
-		kit.Secondary(c, T("ext.hub.body")).LineHeight(1.45)
+func (a *App) extHubTab() {
+	p := design.Of()
+	ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		kit.Secondary(T("ext.hub.body")).Style(style.LineHeight(1.45))
 		// How review works, in the repository the extensions come from.
-		if kit.Button(c.Key("how"), T("ext.hub.how"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.External}).Clicked() {
+		kit.Button(T("ext.hub.how"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.External}).Key("how").OnClick(func() {
 			a.do(func(ctx context.Context) error {
 				return a.svc.OpenURL(ctx, catalog.HubRepo+"#how-the-hub-stays-what-was-reviewed")
 			}, a.toastErr)
-		}
+		})
 	})
-	var shown []catalog.Script
-	for _, s := range a.ext.hub {
-		if extMatches(a.ext.query, s.Name, s.Description, s.Author, strings.Join(s.Sites, " ")) {
-			shown = append(shown, s)
+	ui.Dynamic(func() {
+		q := a.ext.querySig.Get()
+		a.ext.query = q
+		var shown []catalog.Script
+		for _, s := range a.ext.hub {
+			if extMatches(q, s.Name, s.Description, s.Author, strings.Join(s.Sites, " ")) {
+				shown = append(shown, s)
+			}
 		}
-	}
-	if len(shown) == 0 {
-		ui.Text(c, T("ext.search.none")).FontSize(design.FontBody).TextColor(p.TextSecondary).Padding(8, 2)
-		return
-	}
-	ui.Row(c.Key("cards")).Gap(14).Wrap().AlignItems(ui.Stretch).Children(func() {
-		for _, s := range shown {
-			a.extHubCard(c.Key(s.URL), s)
+		if len(shown) == 0 {
+			ui.Text(T("ext.search.none")).Style(style.FontSize(design.FontBody), style.TextColor(p.TextSecondary), style.Padding(8, 2))
+			return
 		}
+		ui.Row().Key("cards").Style(style.Gap(14), style.Wrap(true), style.Align(style.Stretch)).Children(func() {
+			for _, s := range shown {
+				a.extHubCard(s)
+			}
+		})
 	})
 	// The way to everything else.
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 2).Children(func() {
-		kit.Glyph(c, icons.Info, 14, p.TextTertiary)
-		ui.Text(c, T("ext.hub.more")).FontSize(design.FontSmall).TextColor(p.TextSecondary)
-		if kit.Button(c.Key("more"), T("ext.add.title"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Plus}).Clicked() {
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(4, 2)).Children(func() {
+		kit.Glyph(icons.Info, 14, p.TextTertiary)
+		ui.Text(T("ext.hub.more")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary))
+		kit.Button(T("ext.add.title"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Plus}).Key("more").OnClick(func() {
 			a.ext.adding = true
-		}
+			a.bump()
+		})
 	})
 }
 
 // extHubCard: the card opens Details; its button installs, or says it is.
-func (a *App) extHubCard(c *ui.Context, s catalog.Script) {
-	p := design.Of(c)
+func (a *App) extHubCard(s catalog.Script) {
+	p := design.Of()
 	inst := a.hubInstalled(s)
-	card := ui.ButtonBase(c).Label(s.Name).Column().AlignItems(ui.Stretch).Justify(ui.Start).Width(320).Padding(18).Gap(12).Radius(design.RadiusPanel).
-		Background(p.Raised).Border(0.5, p.GroupBorder).Cursor(ui.CursorPointer).Transition(design.Transition(c))
-	design.Elevate(c, card, design.Lifted)
-	kit.Lift(card, card.Hovered(), card.Pressed())
+	card := ui.ButtonBase().Key(s.URL).Label(s.Name).Style(
+		style.Direction(style.Vertical), style.Align(style.Stretch), style.Justify(style.Start),
+		style.Width(320), style.Padding(18), style.Gap(12), style.Radius(design.RadiusPanel),
+		style.Background(p.Raised), style.BorderWidth(0.5), style.BorderColor(p.GroupBorder),
+		style.Cursor(style.CursorPointer),
+		design.Transition(),
+	)
+	design.Elevate(card, design.Lifted)
+	kit.Lift(card)
 	card.Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			kit.Placeholder(c, s.Name, 46)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, s.Name).FontSize(design.FontBodyLG).FontWeight(design.WeightSemibold).TextColor(p.Text).SingleLine()
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			kit.Placeholder(s.Name, 46)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(s.Name).Style(style.FontSize(design.FontBodyLG), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.Text), style.SingleLine(true))
 				by := s.Author
 				if by == "" {
 					by = "MyPack"
 				}
-				ui.Text(c, T("ext.badge.by", "author", by)).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+				ui.Text(T("ext.badge.by", "author", by)).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.SingleLine(true))
 			})
 		})
-		ui.Text(c, s.Description).FontSize(design.FontSmall).TextColor(p.TextSecondary).LineHeight(1.45).MaxLines(3).Grow(1)
-		ui.Row(c).Gap(6).Wrap().Children(func() {
+		ui.Text(s.Description).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.LineHeight(1.45), style.MaxLines(3), style.Grow(1))
+		ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 			for _, h := range s.Sites {
-				ui.Row(c.Key(h)).Height(20).PaddingX(8).Radius(10).Background(p.Fill).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, h).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+				ui.Row().Key(h).Style(style.Height(20), style.Padding(0, 8, 0, 8), style.Radius(10), style.Background(p.Fill), style.Align(style.Center)).Children(func() {
+					ui.Text(h).Style(style.FontSize(design.FontCaption), style.TextColor(p.TextSecondary), style.SingleLine(true))
 				})
 			}
 		})
-		kit.Hairline(c)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		kit.Hairline()
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			if inst != nil {
-				kit.Glyph(c, icons.Check, 14, p.Success)
+				kit.Glyph(icons.Check, 14, p.Success)
 				state := T("ext.installed.pill")
 				if !inst.Enabled {
 					state = T("ext.installed.off")
 				}
-				ui.Text(c, state).FontSize(design.FontSmall).TextColor(p.TextSecondary).Grow(1)
-				if kit.Button(c.Key("manage"), T("ext.manage"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+				ui.Text(state).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary), style.Grow(1))
+				kit.Button(T("ext.manage"), kit.ButtonOpts{Size: design.ControlSM}).Key("manage").OnClick(func() {
 					a.openExtDetail(inst.ID, s.URL)
-				}
+				})
 				return
 			}
-			ui.Text(c, T("ext.hub.free")).FontSize(design.FontSmall).TextColor(p.TextTertiary).Grow(1)
-			if kit.Button(c.Key("get"), T("ext.install"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM,
-				Loading: a.extBusy(s.URL)}).Clicked() {
+			ui.Text(T("ext.hub.free")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextTertiary), style.Grow(1))
+			kit.Button(T("ext.install"), kit.ButtonOpts{Variant: kit.Primary, Size: design.ControlSM,
+				Loading: a.extBusy(s.URL)}).Key("get").OnClick(func() {
 				a.fetchForReview(s.URL, s.URL, s.SHA256, true)
-			}
+			})
 		})
 	})
-	if card.Clicked() {
+	card.OnClick(func() {
 		id := ""
 		if inst != nil {
 			id = inst.ID
 		}
 		a.openExtDetail(id, s.URL)
-	}
+	})
 }
 
 // ---- Add Extension ---------------------------------------------------------------
 
 // extAddSheet: from an address, from a file, or write a new one.
-func (a *App) extAddSheet(c *ui.Context) {
+func (a *App) extAddSheet() {
 	if !a.ext.adding {
 		return
 	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("ext-add"), &a.ext.adding, 520, func() {
-		kit.SheetHeader(c, T("ext.add.title"), func() {
-			ui.Box(c).Size(36, 36).Radius(10).Center().Background(p.AccentSoft).Children(func() {
-				kit.Glyph(c, icons.Puzzle, 18, p.Accent)
+	p := design.Of()
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && a.ext.adding {
+			a.ext.adding = false
+			a.bump()
+		}
+	})
+	kit.Sheet(open, 520, func() {
+		kit.SheetHeader(T("ext.add.title"), func() {
+			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.Background(p.AccentSoft)).Children(func() {
+				kit.Glyph(icons.Puzzle, 18, p.Accent)
 			})
 		})
-		kit.SheetBody(c, T("ext.add.body"))
+		kit.SheetBody(T("ext.add.body"))
 		// From an address.
-		kit.Group(c, T("ext.add.fromAddress"), func() {
-			ui.Column(c).Padding(12, 14).Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.TextField(c.Key("addr"), &a.ext.addr, T("ext.add.url"), kit.FieldOpts{Placeholder: "https://greasyfork.org/…/script.user.js"}).Grow(1)
-					u, err := url.Parse(strings.TrimSpace(a.ext.addr))
-					valid := err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
-					if kit.Button(c.Key("go"), T("ext.add.fetch"), kit.ButtonOpts{Variant: kit.Primary, Disabled: !valid, Loading: a.ext.addrBusy}).Clicked() ||
-						(valid && !a.ext.addrBusy && c.Shortcut(0, ui.KeyEnter)) {
-						a.ext.addrBusy = true
-						a.fetchForReview("addr", strings.TrimSpace(a.ext.addr), "", false)
+		kit.Group(T("ext.add.fromAddress"), func() {
+			ui.Column().Style(style.Padding(12, 14), style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					checkValid := func(raw string) bool {
+						u, err := url.Parse(strings.TrimSpace(raw))
+						return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 					}
+					addrValid := ui.NewSignal(checkValid(a.ext.addr))
+					fetch := func() {
+						if checkValid(a.ext.addr) && !a.ext.addrBusy {
+							a.ext.addrBusy = true
+							a.fetchForReview("addr", strings.TrimSpace(a.ext.addr), "", false)
+						}
+					}
+					kit.TextField(&a.ext.addr, T("ext.add.url"), kit.FieldOpts{Placeholder: "https://greasyfork.org/…/script.user.js", OnSubmit: fetch}).
+						Key("addr").Style(style.Grow(1)).OnChange(func() {
+						addrValid.Set(checkValid(a.ext.addr))
+					})
+					ui.Dynamic(func() {
+						valid := addrValid.Get()
+						kit.Button(T("ext.add.fetch"), kit.ButtonOpts{Variant: kit.Primary, Disabled: !valid, Loading: a.ext.addrBusy}).Key("go").OnClick(fetch)
+					})
 				})
-				kit.Caption(c, T("ext.add.fromAddress.desc"))
+				kit.Caption(T("ext.add.fromAddress.desc"))
 			})
 		})
 		// From a file, or written here.
-		kit.Group(c, T("ext.add.other"), func() {
-			kit.SettingIconRow(c.Key("file"), icons.File, p.Accent, T("ext.add.file.title"), T("ext.add.file.desc"), func() {
-				if kit.Button(c.Key("file"), T("ext.add.file"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+		kit.Group(T("ext.add.other"), func() {
+			kit.SettingIconRow(icons.File, p.Accent, T("ext.add.file.title"), T("ext.add.file.desc"), func() {
+				kit.Button(T("ext.add.file"), kit.ButtonOpts{Size: design.ControlSM}).Key("file").OnClick(func() {
 					a.ext.adding = false
+					open.Set(false)
+					a.bump()
 					a.chooseScriptFile()
-				}
+				})
 			})
-			kit.SettingIconRow(c.Key("new"), icons.Code, p.Accent, T("ext.add.new.title"), T("ext.add.new.desc"), func() {
-				if kit.Button(c.Key("new"), T("ext.add.new"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+			kit.SettingIconRow(icons.Code, p.Accent, T("ext.add.new.title"), T("ext.add.new.desc"), func() {
+				kit.Button(T("ext.add.new"), kit.ButtonOpts{Size: design.ControlSM}).Key("new").OnClick(func() {
 					a.ext.adding = false
+					open.Set(false)
 					a.newExtension()
-				}
+				})
 			})
 		})
-		kit.Note(c, icons.Warning, T("ext.add.trust"), kit.ToneWarning)
-		ui.Row(c).Justify(ui.End).Children(func() {
-			if kit.Button(c.Key("close"), T("common.close"), kit.ButtonOpts{}).MinWidth(84).Clicked() {
+		kit.Note(icons.Warning, T("ext.add.trust"), kit.ToneWarning)
+		ui.Row().Style(style.Justify(style.End)).Children(func() {
+			kit.Button(T("common.close"), kit.ButtonOpts{}).Key("close").Style(style.MinWidth(84)).OnClick(func() {
 				a.ext.adding = false
-			}
+				open.Set(false)
+				a.bump()
+			})
 		})
 	})
 }

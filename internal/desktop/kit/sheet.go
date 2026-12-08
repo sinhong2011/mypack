@@ -1,70 +1,97 @@
 package kit
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
 	"mypack.dev/mypack/internal/desktop/kit/icons"
 )
 
-// Sheet shows a modal sheet while *open is true: the window dims, and an
+var (
+	ldScrim        = style.LightDark(design.Light.Scrim, design.Dark.Scrim)
+	ldOverlay      = style.LightDark(design.Light.Overlay, design.Dark.Overlay)
+	ldBorderStrong = style.LightDark(design.Light.BorderStrong, design.Dark.BorderStrong)
+	ldWarning      = style.LightDark(design.Light.Warning, design.Dark.Warning)
+)
+
+// Sheet shows a modal sheet while open is true: the window dims, and an
 // overlay panel drops in from under the toolbar on a soft spring (and
 // leaves the same way). Escape or a click outside closes it; the dialog
 // keeps the keyboard (focus trap) while open.
-func Sheet(c *ui.Context, open *bool, width float32, body func()) ui.Element {
-	p := design.Of(c)
-	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
+func Sheet(open *ui.Signal[bool], width float32, body func()) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		fade := design.Tween(design.MotionBase, design.EaseStd)
-		backdrop.Background(p.Scrim).Justify(ui.Start).Padding(design.TitleBarH+4, 24, 24, 24).
-			Transition(ui.ElementTransition{Animation: &fade, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+		backdrop.Style(
+			style.Background(ldScrim),
+			style.Justify(style.Start),
+			style.Padding(design.TitleBarH+4, 24, 24, 24),
+			style.Enter(style.Opacity(0)),
+			style.Exit(style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: fade, Opacity: true}),
+		)
 		MarkModal()
-		panel.Width(width).MaxWidthPercent(100).Padding(22, 22, 18, 22).Gap(14).Radius(design.RadiusPanel).
-			Background(p.Overlay).Border(0.5, p.BorderStrong).
-			Transition(ui.ElementTransition{Animation: &design.Spring, Enter: &ui.Motion{Y: -8, Scale: 0.96}, Exit: &ui.Motion{Y: -4, Scale: 0.96}})
-		design.Elevate(c, panel, design.Modal)
+		panel.Style(
+			style.Width(width),
+			style.MaxWidth(style.Percent(100)),
+			style.Padding(22, 22, 18, 22),
+			style.Gap(14),
+			style.Radius(design.RadiusPanel),
+			style.Background(ldOverlay),
+			style.BorderWidth(0.5),
+			style.BorderColor(ldBorderStrong),
+			style.Enter(style.Y(-8), style.Scale(0.96), style.Opacity(0)),
+			style.Exit(style.Y(-4), style.Scale(0.96), style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true, Opacity: true}),
+		)
+		design.Elevate(panel, design.Modal)
 		body()
 	})
 }
 
 // SheetHeader is a sheet's title (and optional lead on the left).
-func SheetHeader(c *ui.Context, title string, lead func()) {
-	p := design.Of(c)
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+func SheetHeader(title string, lead func()) {
+	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 		if lead != nil {
 			lead()
 		}
-		ui.Text(c, title).FontSize(design.FontTitle3).FontWeight(design.WeightBold).TextColor(p.Text).Role(ui.RoleHeading).
-			LetterSpacing(design.TrackTitle).Grow(1).MinWidth(0)
+		ui.Text(title).Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackTitle), style.Grow(1), style.MinWidth(0)).Role(ui.RoleHeading)
 	})
 }
 
 // SheetBody is a sheet's explanatory text.
-func SheetBody(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(design.FontBody).TextColor(design.Of(c).TextSecondary).LineHeight(1.45)
+func SheetBody(s string) ui.Element {
+	return ui.Text(s).Style(style.FontSize(design.FontBody), style.TextColor(ldTextSecondary), style.LineHeight(1.45))
 }
 
 // SheetFooter draws right-aligned Cancel + default action buttons (the
-// default answers Return). It reports which was chosen.
-func SheetFooter(c *ui.Context, cancel, action string, v Variant, busy, disabled bool) (ok, dismissed bool) {
-	ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
-		dismissed = Button(c.Key("cancel"), cancel, ButtonOpts{}).MinWidth(84).Clicked()
-		ok = Button(c.Key("ok"), action, ButtonOpts{Variant: v, Loading: busy, Disabled: disabled}).MinWidth(84).Clicked() ||
-			(!busy && !disabled && c.Shortcut(0, ui.KeyEnter))
+// default answers Return).
+func SheetFooter(cancel, action string, v Variant, busy, disabled bool, onCancel, onOK func()) {
+	ui.Row().Style(style.Gap(8), style.Justify(style.End), style.Margin(6, 0, 0, 0)).Children(func() {
+		cb := Button(cancel, ButtonOpts{}).Key("cancel").Style(style.MinWidth(84))
+		if onCancel != nil {
+			cb.OnClick(onCancel)
+		}
+		okb := Button(action, ButtonOpts{Variant: v, Loading: busy, Disabled: disabled}).Key("ok").Style(style.MinWidth(84))
+		if onOK != nil {
+			okb.OnClick(onOK)
+			if !busy && !disabled {
+				ui.Shortcut(0, ui.KeyEnter, onOK)
+			}
+		}
 	})
-	return
 }
 
 // KeyValues is a two-column list of labels and values in a group box.
-func KeyValues(c *ui.Context, rows [][2]string, mono map[int]bool) ui.Element {
-	p := design.Of(c)
-	return GroupBox(c).Children(func() {
+func KeyValues(rows [][2]string, mono map[int]bool) ui.Element {
+	return GroupBox().Children(func() {
 		for i, kv := range rows {
-			ui.Row(c.Key(i)).MinHeight(32).Padding(7, 12).Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, kv[0]).FontSize(design.FontSmall).TextColor(p.TextSecondary).Width(110).Shrink(0)
+			ui.Row().Key(i).Style(style.MinHeight(32), style.Padding(7, 12), style.Gap(16), style.Align(style.Center)).Children(func() {
+				ui.Text(kv[0]).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSecondary), style.Width(110), style.NoShrink(true))
 				if mono[i] {
-					Mono(c, kv[1]).MinWidth(0).Grow(1).Selectable()
+					Mono(kv[1]).Style(style.MinWidth(0), style.Grow(1)).Selectable()
 				} else {
-					ui.Text(c, kv[1]).FontSize(design.FontSmall).TextColor(p.Text).MinWidth(0).Grow(1).Selectable()
+					ui.Text(kv[1]).Style(style.FontSize(design.FontSmall), style.TextColor(ldText), style.MinWidth(0), style.Grow(1)).Selectable()
 				}
 			})
 		}
@@ -78,42 +105,54 @@ var Strings = struct{ Close string }{Close: "Close"}
 // Toasts draws the window's toasts: overlay cards stacked at the bottom
 // center, each sliding up on a spring and leaving downward, with an icon
 // for its type and an optional action.
-func Toasts(c *ui.Context) {
-	p := design.Of(c)
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Absolute().Left(0).Right(0).Bottom(20).AlignItems(ui.Center).Gap(8).PassThrough()
-		for _, t := range toasts {
-			parts := ui.ToastBase(c.Key(t.ID), t)
-			card := parts.Root.Row().Gap(10).Padding(10, 12, 10, 12).Radius(design.RadiusCard).AlignItems(ui.Center).
-				Background(p.Overlay).Border(0.5, p.BorderStrong).MaxWidth(460).
-				Transition(ui.ElementTransition{Animation: &design.Spring, Enter: &ui.Motion{Y: 18, Scale: 0.96}, Exit: &ui.Motion{Y: 12, Collapse: true}})
-			design.Elevate(c, card, design.Floating)
-			card.Children(func() {
-				ic, col := icons.Info, p.TextSecondary
-				switch t.Type {
-				case "success":
-					ic, col = icons.Success, p.Success
-				case "error":
-					ic, col = icons.Alert, p.Danger
-				case "star":
-					ic, col = icons.Star, p.Warning
+func Toasts() {
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(
+			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(20),
+			style.Align(style.Center), style.Gap(8),
+		).PassThrough(true)
+	}, func(parts ui.ToastParts) {
+		card := parts.Root.Style(
+			style.Direction(style.Horizontal), style.Gap(10), style.Padding(10, 12),
+			style.Radius(design.RadiusCard), style.Align(style.Center),
+			style.Background(ldOverlay), style.BorderWidth(0.5), style.BorderColor(ldBorderStrong),
+			style.MaxWidth(460),
+			style.Enter(style.Y(18), style.Scale(0.96), style.Opacity(0)),
+			style.Exit(style.Y(12), style.Collapse(true), style.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: design.Spring, Pose: true, Size: true, Opacity: true}),
+		)
+		design.Elevate(card, design.Floating)
+		card.Children(func() {
+			ic, col := icons.Info, ldTextSecondary
+			switch parts.Type {
+			case "success":
+				ic, col = icons.Success, ldSuccess
+			case "error":
+				ic, col = icons.Alert, ldDanger
+			case "star":
+				ic, col = icons.Star, ldWarning
+			}
+			Glyph(ic, 16, col)
+			ui.Column().Style(style.Gap(1), style.MinWidth(0), style.Shrink(1)).Children(func() {
+				ui.Text(parts.Title).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldText))
+				if parts.Description != "" {
+					ui.Text(parts.Description).Style(style.FontSize(design.FontSmall), style.TextColor(ldTextSecondary))
 				}
-				Glyph(c, ic, 16, col)
-				ui.Column(c).Gap(1).MinWidth(0).Shrink(1).Children(func() {
-					ui.Text(c, t.Title).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text)
-					if t.Description != "" {
-						ui.Text(c, t.Description).FontSize(design.FontSmall).TextColor(p.TextSecondary)
-					}
-				})
-				if t.Action != "" {
-					parts.ActionButton().Height(24).PaddingX(10).Radius(6).Background(p.Fill).Cursor(ui.CursorPointer).Children(func() {
-						ui.Text(c, t.Action).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(p.AccentText)
-					})
-				}
-				parts.CloseButton().Label(Strings.Close).Size(20, 20).Radius(10).Center().Cursor(ui.CursorPointer).Children(func() {
-					Glyph(c, icons.Close, 12, p.TextTertiary)
-				})
 			})
-		}
+			if parts.Action != "" {
+				parts.ActionButton().Style(
+					style.Height(24), style.Padding(0, 10), style.Radius(6),
+					style.Background(ldFill), style.Cursor(style.CursorPointer),
+				).Children(func() {
+					ui.Text(parts.Action).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(ldAccentText))
+				})
+			}
+			parts.CloseButton().Label(Strings.Close).Style(
+				style.Width(20), style.Height(20), style.Radius(10),
+				style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+			).Children(func() {
+				Glyph(icons.Close, 12, ldTextTertiary)
+			})
+		})
 	})
 }

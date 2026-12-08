@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"mypack.dev/mypack/internal/desktop/design"
 	"mypack.dev/mypack/internal/desktop/kit"
 )
@@ -89,7 +87,7 @@ func (a *App) presetIcon(t template) []byte {
 			pi.icons[host] = icon
 			pi.mu.Unlock()
 			if a.win != nil {
-				a.win.Invalidate()
+				a.win.Update(func() { a.bump() })
 			}
 		}
 		dir := presetCacheDir()
@@ -139,15 +137,15 @@ func (a *App) stopPresetFetches() {
 
 // presetIconView shows a preset's icon: a shimmer while it resolves, then
 // the icon fading in with a small pop.
-func (a *App) presetIconView(c *ui.Context, t template, size float32, shadow bool) {
+func (a *App) presetIconView(t template, size float32, shadow bool) {
 	icon := a.presetIcon(t)
 	if icon == nil {
-		kit.Shimmer(c.Key("sh"+t.url), size, size, design.AppIconRadius(size))
+		kit.Shimmer(size, size, design.AppIconRadius(size)).Key("sh" + t.url)
 		return
 	}
 	var png []byte
 	if len(icon) > 0 {
 		png = icon
 	}
-	kit.AppIconOpts(c, png, t.name, size, kit.IconOpts{Shadow: shadow})
+	kit.AppIconOpts(png, t.name, size, kit.IconOpts{Shadow: shadow})
 }

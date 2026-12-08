@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -40,10 +41,11 @@ func (a *App) pinMenuItem(m *ui.Menu, key string) {
 	if a.ui.isPinned(key) {
 		label = T("action.unpin")
 	}
-	if m.Item(label).Chosen() {
+	m.Item(label).OnClick(func() {
 		a.ui.togglePin(key)
 		a.syncTray() // its Pinned list
-	}
+		a.bump()
+	})
 }
 
 // pinnedItem is one pinned app as the sidebar shows it: installed, or a
@@ -94,16 +96,23 @@ func (a *App) pinnedItems() []pinnedItem {
 
 // sidebarPinned draws the sidebar's Pinned list: a click opens the app
 // (or, not installed yet, its project); right-click has its full menu.
-func (a *App) sidebarPinned(c *ui.Context, items []pinnedItem) {
-	p := design.Of(c)
-	kit.Eyebrow(c, T("nav.pinned")).Padding(20, 10, 8, 10)
-	ui.Column(c).Gap(1).Role(ui.RoleList).Label(T("nav.pinned")).Children(func() {
+func (a *App) sidebarPinned(items []pinnedItem) {
+	p := design.Of()
+	kit.Eyebrow(T("nav.pinned")).Style(s.Padding(20, 10, 8, 10))
+	ui.Column().Style(s.Gap(1)).Role(ui.RoleList).Label(T("nav.pinned")).Children(func() {
 		for _, it := range items {
 			it := it
 			active := it.install == nil && a.section == secProject && a.projectID == it.key
-			row := ui.ButtonBase(c.Key("pin-" + it.key)).Label(it.name()).Row().Justify(ui.Start).Height(30).PaddingX(8).Gap(9).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			kit.NavRow(c, row, active)
+			fg := ldTextSec
+			if active {
+				fg = ldText
+			}
+			row := ui.ButtonBase().Key("pin-"+it.key).Label(it.name()).Style(
+				s.Direction(s.Horizontal), s.Justify(s.Start), s.Height(30),
+				s.Padding(0, 8, 0, 8), s.Gap(9), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				s.TextColor(fg), s.Hover(s.TextColor(ldText)),
+			)
+			kit.NavRow(row, active)
 			if it.install != nil {
 				in := *it.install
 				row.ContextMenu(func(m *ui.Menu) { a.appMenu(m, in) })
@@ -113,40 +122,36 @@ func (a *App) sidebarPinned(c *ui.Context, items []pinnedItem) {
 				pr := *it.project
 				row.ContextMenu(func(m *ui.Menu) { a.projectMenu(m, &pr) })
 			}
-			kbd := row.FocusVisible()
 			row.Children(func() {
-				kit.FocusMark(c, kbd, 10)
+				kit.FocusMark(row, 10)
 				if active {
-					a.navPill(c)
+					a.navPill()
 				}
-				kit.AppIconOpts(c, it.icon(), it.name(), 18, kit.IconOpts{})
-				fg := p.TextSecondary
-				if active || row.Hovered() {
-					fg = p.Text
-				}
-				ui.Text(c, it.name()).FontSize(design.FontBody).TextColor(fg).SingleLine().MinWidth(0).Grow(1)
+				kit.AppIconOpts(it.icon(), it.name(), 18, kit.IconOpts{})
+				ui.Text(it.name()).Style(s.FontSize(design.FontBody), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
 				switch {
 				case it.project != nil && a.building(it.project.ID):
-					kit.BuildingSpinner(c, 12, p.Accent)
+					kit.BuildingSpinner(12, ldAccent)
 				case it.install != nil:
 					// A dot when the app needs something: an update, or
 					// it went missing.
 					if _, tone := a.installStatus(it.install); tone == kit.ToneAccent || tone == kit.ToneWarning || tone == kit.ToneDanger {
-						fg, _ := kit.ToneColors(p, tone)
-						ui.Box(c).Size(6, 6).Radius(3).Background(fg).Shrink(0).AccessHidden(true)
+						dotFg, _ := kit.ToneColors(p, tone)
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotFg), s.NoShrink(true)).AccessHidden(true)
 					}
 				}
 			})
-			if row.Clicked() {
+			row.OnClick(func() {
 				switch {
 				case it.install != nil && it.install.State == domain.InstallMissing:
 					a.dlg.details = detailsDialog{open: true, id: it.install.ID}
+					a.bump()
 				case it.install != nil:
 					a.openInstall(it.install.ID)
 				default:
 					a.openProject(it.project.ID, 0)
 				}
-			}
+			})
 		}
 	})
 }

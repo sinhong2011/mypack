@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/pkg/config"
@@ -74,15 +75,15 @@ func TestGlassOverPage(t *testing.T) {
 
 func TestStripIconColors(t *testing.T) {
 	// YouTube's dark header, and a light page.
-	darkRest, _, _, _ := stripIconColors(ui.RGB(15, 15, 15))
+	darkRest, _, _, _ := stripIconColors(mygostyle.RGB(15, 15, 15))
 	if darkRest.R < 200 {
 		t.Fatalf("dark strip wants a light gear, got %+v", darkRest)
 	}
-	lightRest, _, _, _ := stripIconColors(ui.RGB(255, 255, 255))
+	lightRest, _, _, _ := stripIconColors(mygostyle.RGB(255, 255, 255))
 	if lightRest.R > 80 {
 		t.Fatalf("light strip wants a dark gear, got %+v", lightRest)
 	}
-	if stripLuma(ui.RGB(0, 0, 0)) > 0.01 || stripLuma(ui.RGB(255, 255, 255)) < 0.99 {
+	if stripLuma(mygostyle.RGB(0, 0, 0)) > 0.01 || stripLuma(mygostyle.RGB(255, 255, 255)) < 0.99 {
 		t.Fatal("luminance endpoints")
 	}
 }
@@ -99,7 +100,7 @@ func TestSeamlessStripSettings(t *testing.T) {
 		right = 138 // three Windows caption buttons
 		left  = 12
 	)
-	s := seamlessShell(ui.RGB(15, 15, 15))
+	s := seamlessShell(mygostyle.RGB(15, 15, 15))
 	tt := newStripTester(t, s, W, H, ui.TitleBar{Height: barH, Left: left, Right: right})
 	info, ok := tt.AccessByRole(ui.RoleButton, "Settings")
 	if runtime.GOOS == "darwin" {
@@ -147,7 +148,7 @@ func TestSeamlessStripSettings(t *testing.T) {
 
 	// Caption buttons on the leading edge (some Linux layouts): the gear
 	// stays at the trailing end, clear of both the buttons and the site.
-	lead := newStripTester(t, seamlessShell(ui.RGB(255, 255, 255)), W, H, ui.TitleBar{Height: barH, Left: 160, Right: 8})
+	lead := newStripTester(t, seamlessShell(mygostyle.RGB(255, 255, 255)), W, H, ui.TitleBar{Height: barH, Left: 160, Right: 8})
 	leadInfo, ok := lead.AccessByRole(ui.RoleButton, "Settings")
 	if !ok {
 		t.Fatal("missing Settings button when caption buttons lead")
@@ -165,28 +166,39 @@ func TestSeamlessStripSettings(t *testing.T) {
 
 	// Full screen hides the traffic lights and the caption buttons, and
 	// the strip with them. The gear must not linger over the page.
-	full := seamlessShell(ui.RGB(15, 15, 15))
-	full.fullscreen.Store(true)
+	full := seamlessShell(mygostyle.RGB(15, 15, 15))
+	full.fullscreen.Set(true)
 	ft := newStripTester(t, full, W, H, ui.TitleBar{Height: barH, Left: left, Right: right})
 	if _, ok := ft.AccessByRole(ui.RoleButton, "Settings"); ok {
 		t.Fatal("fullscreen should hide the strip settings control")
 	}
 }
 
-func seamlessShell(tint ui.Color) *shell {
+func seamlessShell(tint mygostyle.Color) *shell {
 	cfg := &config.Config{}
 	cfg.Window.TitleBarStyle = "overlay"
-	s := &shell{a: &App{cfg: cfg}}
+	s := (&App{cfg: cfg}).newShell()
 	s.focused.Store(true)
-	s.tint, s.have = tint, true
+	s.tint.Set(shellTint{color: tint, have: true})
 	return s
 }
 
 func newStripTester(t *testing.T, s *shell, w, h int, bar ui.TitleBar) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(s.viewFn, w, h)
+	tt := ui.NewTester(s.viewFn, float32(w), float32(h))
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.SetTitleBar(bar)
+	t.Cleanup(func() {
+		if got := tt.Untracked(); len(got) > 0 {
+			t.Errorf("untracked reads: %v", got)
+		}
+		if got := tt.StaticEffects(); len(got) > 0 {
+			t.Errorf("static effects: %v", got)
+		}
+		if got := tt.OwnedWrites(); len(got) > 0 {
+			t.Errorf("owned writes: %v", got)
+		}
+	})
 	return tt
 }
 

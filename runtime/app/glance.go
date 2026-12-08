@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/runtime/navigation"
@@ -140,19 +141,20 @@ type glance struct {
 	// in it, and expand makes the glance the page.
 	host glanceHost
 
-	phase  int
-	gen    int // a new glance restarts the motion
-	fresh  bool
-	view   *mygo.WebView
-	page   *mygo.Page
-	owner  *mygo.Page // the page the glance was opened from
-	url    string
-	from   glanceRect // the link
-	card   glanceRect // where the card rests (last frame)
-	area   glanceRect // the page area (last frame)
-	copied time.Time
-	tint   ui.Color // the glanced page's background, once sampled
-	tinted bool
+	phase  *ui.Signal[int]
+	gen    *ui.Signal[int] // a new glance restarts the motion
+	view   *ui.Signal[*mygo.WebView]
+	url    *ui.Signal[string]
+	from   *ui.Signal[glanceRect] // the link
+	tint   *ui.Signal[shellTint]  // the glanced page's background, once sampled
+	copied *ui.Signal[bool]
+
+	page  *mygo.Page
+	owner *mygo.Page // the page the glance was opened from
+	card  glanceRect // where the card rests (last frame)
+	area  glanceRect // the page area (last frame)
+
+	copyTimer *time.Timer
 
 	mu         sync.Mutex
 	glancePage *mygo.Page          // page, for other goroutines
@@ -170,7 +172,7 @@ type glanceHost interface {
 	topInset() float32
 	// pageTint is the colour the host's page paints at its top, if known:
 	// the card's colour until the glanced page's own is known.
-	pageTint() (ui.Color, bool)
+	pageTint() (style.Color, bool)
 }
 
 func (a *App) glanceOn() bool {
@@ -178,7 +180,19 @@ func (a *App) glanceOn() bool {
 }
 
 func (a *App) newGlance(w *mygo.Window, host glanceHost) *glance {
-	g := &glance{a: a, win: w, host: host, adopted: map[*mygo.Page]bool{}}
+	g := &glance{
+		a:       a,
+		win:     w,
+		host:    host,
+		phase:   ui.NewSignal(glanceIdle),
+		gen:     ui.NewSignal(0),
+		view:    ui.NewSignal[*mygo.WebView](nil),
+		url:     ui.NewSignal(""),
+		from:    ui.NewSignal(glanceRect{}),
+		tint:    ui.NewSignal(shellTint{}),
+		copied:  ui.NewSignal(false),
+		adopted: map[*mygo.Page]bool{},
+	}
 	a.mu.Lock()
 	a.glances = append(a.glances, g)
 	a.mu.Unlock()
@@ -298,18 +312,18 @@ func lastGlanceClick(p *mygo.Page) (GlanceRequest, bool) {
 // open shows url in the glance, coming out of from (the link, in page
 // DIPs). Main thread.
 func (g *glance) open(owner *mygo.Page, url string, from glanceRect) {
-	if g.phase == glanceExpanding {
+	if g.phase.Peek() == glanceExpanding {
 		return
 	}
-	if owner != nil && owner == g.page && g.phase == glanceOpen {
+	if owner != nil && owner == g.page && g.phase.Peek() == glanceOpen {
 		// A glance from the glance: it goes there.
 		if err := g.page.LoadURL(url); err != nil {
 			log.Printf("mypack-runtime: glance: %v", err)
 		}
-		g.url = url
+		g.url.Set(url)
 		return
 	}
-	if g.view != nil {
+	if g.view.Peek() != nil {
 		g.drop() // a glance closing, or another one: the new one takes its place
 	}
 	v, err := g.newView(url)
@@ -326,16 +340,19 @@ func (g *glance) open(owner *mygo.Page, url string, from glanceRect) {
 		from.Y += top
 	}
 	from.W, from.H = max(from.W, 8), max(from.H, 8)
-	g.view, g.page, g.owner, g.url, g.from = v, v.Page(), owner, url, from
+	g.page, g.owner = v.Page(), owner
 	g.mu.Lock()
 	g.glancePage = g.page
 	g.mu.Unlock()
-	g.phase, g.fresh = glanceOpen, true
-	g.tint, g.tinted = g.host.pageTint()
-	g.gen++
+	tc, th := g.host.pageTint()
+	g.view.Set(v)
+	g.url.Set(url)
+	g.from.Set(from)
+	g.tint.Set(shellTint{color: tc, have: th})
+	g.gen.Set(g.gen.Peek() + 1)
+	g.phase.Set(glanceOpen)
 	log.Printf("mypack-runtime: glance: open host=%s", hostOf(url))
 	v.Focus()
-	g.win.Invalidate()
 }
 
 // newView makes the glance's web view: the app's session and preload (a
@@ -369,7 +386,7 @@ func (g *glance) newView(url string) (*mygo.WebView, error) {
 		if !g.isAdopted(p) {
 			g.win.Update(func() {
 				if g.page == p {
-					g.url = u
+					g.url.Set(u)
 				}
 			})
 		}
@@ -384,7 +401,7 @@ func (g *glance) newView(url string) (*mygo.WebView, error) {
 			}
 			g.win.Update(func() {
 				if g.page == p {
-					g.tint, g.tinted = col, true
+					g.tint.Set(shellTint{color: col, have: true})
 				}
 			})
 		}()
@@ -405,10 +422,10 @@ func (g *glance) isAdopted(p *mygo.Page) bool {
 
 // close sends the glance back into its link. Main thread.
 func (g *glance) close() {
-	if g.phase != glanceOpen {
+	if g.phase.Peek() != glanceOpen {
 		return
 	}
-	g.phase = glanceClosing
+	g.phase.Set(glanceClosing)
 	g.backstop(glanceClosing, g.motion().d)
 	log.Printf("mypack-runtime: glance: close")
 	if p := g.host.shownPage(); p != nil {
@@ -416,27 +433,25 @@ func (g *glance) close() {
 			v.Focus()
 		}
 	}
-	g.win.Invalidate()
 }
 
 // expandNow makes the glance the page. Main thread.
 func (g *glance) expandNow() {
-	if g.phase != glanceOpen {
+	if g.phase.Peek() != glanceOpen {
 		return
 	}
-	g.phase = glanceExpanding
+	g.phase.Set(glanceExpanding)
 	g.backstop(glanceExpanding, g.motion().d*5/7)
-	g.win.Invalidate()
 }
 
 // backstop ends a motion of phase that should be over after d, in case
 // the window stopped drawing frames on the way (hidden, minimized). Main
 // thread.
 func (g *glance) backstop(phase int, d time.Duration) {
-	gen := g.gen
+	gen := g.gen.Peek()
 	time.AfterFunc(d+400*time.Millisecond, func() {
 		g.win.Update(func() {
-			if g.gen != gen || g.phase != phase {
+			if g.gen.Peek() != gen || g.phase.Peek() != phase {
 				return
 			}
 			if phase == glanceClosing {
@@ -451,265 +466,423 @@ func (g *glance) backstop(phase int, d time.Duration) {
 // finishExpand hands the web view to the host once the card fills the
 // page area. Main thread.
 func (g *glance) finishExpand() {
-	v, url := g.view, g.url
+	v, url := g.view.Peek(), g.url.Peek()
 	g.mu.Lock()
 	g.adopted[g.page] = true
 	g.mu.Unlock()
 	if g.host.expand(g, v, url) {
-		g.view = nil // the host's now
+		g.view.Set(nil) // the host's now
 	}
 	g.drop()
 }
 
 // drop removes the glance at once. Main thread.
 func (g *glance) drop() {
-	if g.view != nil {
-		g.view.Destroy()
+	if v := g.view.Peek(); v != nil {
+		v.Destroy()
 	}
 	g.mu.Lock()
 	g.glancePage = nil
 	g.mu.Unlock()
-	g.view, g.page, g.owner, g.phase = nil, nil, nil, glanceIdle
-	g.win.Invalidate()
+	g.page, g.owner = nil, nil
+	g.view.Set(nil)
+	g.phase.Set(glanceIdle)
 }
 
 func (g *glance) motion() glanceMotion { return motionOf(g.a.cfg.Window.Glance.EffectiveAnimation()) }
 
-func (g *glance) active() bool { return g.phase != glanceIdle && g.view != nil }
+var glanceBtnStyle = style.Of(
+	style.Width(glanceButton),
+	style.Height(glanceButton),
+	style.Radius(glanceButton/2),
+	style.Align(style.Center),
+	style.Justify(style.Center),
+	style.Background(style.LightDark(style.RGB(28, 28, 28), style.RGB(226, 226, 226))),
+	style.TextColor(style.LightDark(style.RGB(255, 255, 255), style.RGB(28, 28, 28))),
+	style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 12, Spread: 1, Color: style.RGBA(0, 0, 0, 0.07)}),
+	style.Hover(style.Background(style.LightDark(style.RGB(41, 41, 41), style.RGB(204, 204, 204))), style.Scale(1.02)),
+	style.Pressed(style.Background(style.LightDark(style.RGB(41, 41, 41), style.RGB(204, 204, 204))), style.Scale(0.98)),
+)
 
 // draw lays out the page area: the host's page (built by page, filling
-// its box) and, over it, the glance. el is the page area's element, which
-// the caller sizes. Main thread.
-func (g *glance) draw(c *ui.Context, el ui.Element, page func()) {
-	th := c.Theme()
-	b := el.LayoutBounds()
-	if b.W > 0 && b.H > 0 {
-		g.area = glanceRect{0, 0, b.W, b.H}
-	}
-	top := g.host.topInset()
-	gc := g.a.cfg.Window.Glance
-	g.card = glanceCard(g.area.W, g.area.H, top, float32(gc.EffectiveWidth())/100)
-	m := g.motion()
-	off := m.off
-	reduce := c.Preferences().ReduceMotion || off
-	d := max(m.d, time.Millisecond)
-	gen := g.gen
-	pKey, bKey, eKey, uKey, fKey := [2]int{gen, 0}, [2]int{gen, 1}, [2]int{gen, 2}, [2]int{gen, 3}, [2]int{gen, 4}
-	if g.fresh {
-		el.Jump(pKey, 0)
-		el.Jump(bKey, 0)
-		el.Jump(eKey, 0)
-		el.Jump(uKey, 0)
-		el.Jump(fKey, 0)
-		g.fresh = false
-	}
-	spring := ui.Animation{Spring: ui.SpringOptions{Duration: d, Bounce: m.bounce}}
-	var pT, bT, eT, uT, fT float32
-	pA, bA, uA, fA := spring, spring, ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}, Delay: max(d-200*time.Millisecond, 0), NonMotion: true},
-		ui.Animation{Duration: d / 4, Ease: ui.EaseInOut, NonMotion: true}
-	eA := ui.Animation{Duration: d * 5 / 7, Ease: ui.EaseInOut}
-	switch g.phase {
-	case glanceOpen:
-		pT, bT, uT, fT = 1, 1, 1, 1
-	case glanceClosing:
-		pT, bT, uT, fT = 0, 0, 0, 0
-		pA = ui.Animation{Duration: d, Ease: glanceOut}
-		bA = ui.Animation{Spring: ui.SpringOptions{Duration: d * 2 / 3}}
-		uA = ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
-		fA = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseInOut, NonMotion: true}
-	case glanceExpanding:
-		pT, bT, eT, uT, fT = 1, 0, 1, 0, 1
-		bA = ui.Animation{Duration: d * 5 / 7, Ease: ui.EaseInOut}
-		uA = ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
-	}
-	p, back, ex, btn, fade := float32(0), float32(0), float32(0), float32(0), float32(0)
-	if g.phase != glanceIdle {
-		p = el.AnimateTo(pKey, pT, pA)
-		back = el.AnimateTo(bKey, bT, bA)
-		ex = el.AnimateTo(eKey, eT, eA)
-		btn = el.AnimateTo(uKey, uT, uA)
-		fade = el.AnimateTo(fKey, fT, fA)
-		if reduce {
-			p, ex = pT, eT
+// its box) and, over it, the glance. el is the page area's element, whose
+// Children closure calls draw. Main thread.
+func (g *glance) draw(el ui.Element, page func()) {
+	c := ui.Current()
+	elSize := el.Size()
+	areaRect := func() glanceRect {
+		sz := elSize.Get()
+		if sz.Width > 0 && sz.Height > 0 {
+			return glanceRect{0, 0, sz.Width, sz.Height}
 		}
-		if off { // animation "off": no fades either
-			p, back, ex, btn, fade = el.Jump(pKey, pT), el.Jump(bKey, bT), el.Jump(eKey, eT), el.Jump(uKey, uT), el.Jump(fKey, fT)
-		}
+		return g.area
 	}
+	cardRect := func() glanceRect {
+		ar := areaRect()
+		top := g.host.topInset()
+		gc := g.a.cfg.Window.Glance
+		return glanceCard(ar.W, ar.H, top, float32(gc.EffectiveWidth())/100)
+	}
+	ui.Watch(areaRect, func(ar, _ glanceRect) {
+		if ar.W > 0 && ar.H > 0 {
+			g.area = ar
+			top := g.host.topInset()
+			gc := g.a.cfg.Window.Glance
+			g.card = glanceCard(ar.W, ar.H, top, float32(gc.EffectiveWidth())/100)
+		}
+	})
 
-	// What the page fades into: Zen's toolbar colour. It is laid over the
-	// page, never under it: a native web view shows through nothing
-	// painted beneath it, so an underlay would hide the page.
-	under := ui.RGB(226, 226, 230)
-	if th.Dark {
-		under = ui.RGB(30, 30, 33)
+	pAnim := ui.NewAnimated(0, ui.Animation{})
+	backAnim := ui.NewAnimated(0, ui.Animation{})
+	exAnim := ui.NewAnimated(0, ui.Animation{})
+	btnAnim := ui.NewAnimated(0, ui.Animation{})
+	fadeAnim := ui.NewAnimated(0, ui.Animation{})
+
+	type glancePhaseState struct {
+		phase int
+		gen   int
 	}
-	// The card is the glanced page's colour (Zen's is the page's own
-	// background), so a white page never flies out of a dark card.
-	cardBg := th.Background
-	if g.tinted {
-		cardBg = g.tint
-	}
-	el.Children(func() {
-		pg := ui.Box(c.Key("gl-page")).Fill()
-		if back > 0.001 {
-			s := lerp(1, glanceBackScale, back)
-			pg.Scale(s, s)
+	ui.Watch(func() glancePhaseState {
+		return glancePhaseState{phase: g.phase.Get(), gen: g.gen.Get()}
+	}, func(cur, prev glancePhaseState) {
+		m := g.motion()
+		off := m.off
+		reduce := c.Preferences().ReduceMotion || off
+		d := max(m.d, time.Millisecond)
+		if cur.gen != prev.gen && cur.phase == glanceOpen {
+			pAnim.Jump(0)
+			backAnim.Jump(0)
+			exAnim.Jump(0)
+			btnAnim.Jump(0)
+			fadeAnim.Jump(0)
 		}
-		pg.Children(func() {
-			page()
-			if back > 0.001 {
-				// Zen fades the page to 30% over its toolbar. A native
-				// web view does not take a fractional opacity well, so
-				// the toolbar's colour is laid over the page instead,
-				// at 70%: the same blend.
-				ui.Box(c.Key("gl-dim")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-					Background(withAlpha(under, (1-glanceBackOpacity)*back))
-			}
-		})
-		if !g.active() {
+		spring := ui.Animation{Spring: ui.SpringOptions{Duration: d, Bounce: m.bounce}}
+		var pT, bT, eT, uT, fT float32
+		pA := spring
+		bA := spring
+		uA := ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}, Delay: max(d-200*time.Millisecond, 0), NonMotion: true}
+		fA := ui.Animation{Duration: d / 4, Ease: ui.EaseInOut, NonMotion: true}
+		eA := ui.Animation{Duration: d * 5 / 7, Ease: ui.EaseInOut}
+		switch cur.phase {
+		case glanceIdle:
+			pAnim.Jump(0)
+			backAnim.Jump(0)
+			exAnim.Jump(0)
+			btnAnim.Jump(0)
+			fadeAnim.Jump(0)
+			return
+		case glanceOpen:
+			pT, bT, uT, fT = 1, 1, 1, 1
+		case glanceClosing:
+			pT, bT, uT, fT = 0, 0, 0, 0
+			pA = ui.Animation{Duration: d, Ease: glanceOut}
+			bA = ui.Animation{Spring: ui.SpringOptions{Duration: d * 2 / 3}}
+			uA = ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
+			fA = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseInOut, NonMotion: true}
+		case glanceExpanding:
+			pT, bT, eT, uT, fT = 1, 0, 1, 0, 1
+			bA = ui.Animation{Duration: d * 5 / 7, Ease: ui.EaseInOut}
+			uA = ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
+		}
+		if off {
+			pAnim.Jump(pT)
+			backAnim.Jump(bT)
+			exAnim.Jump(eT)
+			btnAnim.Jump(uT)
+			fadeAnim.Jump(fT)
 			return
 		}
-		if g.phase == glanceOpen {
+		if reduce {
+			pAnim.Jump(pT)
+			exAnim.Jump(eT)
+		} else {
+			pAnim.Animate(pT, pA)
+			exAnim.Animate(eT, eA)
+		}
+		backAnim.Animate(bT, bA)
+		btnAnim.Animate(uT, uA)
+		fadeAnim.Animate(fT, fA)
+	})
+
+	// The motion ends: a closed glance goes, an expanded one becomes the page.
+	type settleState struct {
+		phase int
+		gen   int
+		done  bool
+	}
+	ui.Watch(func() settleState {
+		ph := g.phase.Get()
+		gen := g.gen.Get()
+		m := g.motion()
+		reduce := c.Preferences().ReduceMotion || m.off
+		switch ph {
+		case glanceClosing:
+			p := pAnim.Get()
+			return settleState{phase: ph, gen: gen, done: reduce || (p <= 0.001 && pAnim.Settled())}
+		case glanceExpanding:
+			ex := exAnim.Get()
+			return settleState{phase: ph, gen: gen, done: reduce || (ex >= 0.999 && exAnim.Settled())}
+		default:
+			return settleState{phase: ph, gen: gen, done: false}
+		}
+	}, func(cur, _ settleState) {
+		if !cur.done || g.gen.Peek() != cur.gen || g.phase.Peek() != cur.phase {
+			return
+		}
+		if cur.phase == glanceClosing {
+			g.drop()
+		} else if cur.phase == glanceExpanding {
+			g.finishExpand()
+		}
+	})
+
+	// The card is the glanced page's colour (Zen's is the page's own
+	// background), so a white page never flies out of a dark card.
+	cardBg := func() style.Color {
+		if t := g.tint.Get(); t.have {
+			return t.color
+		}
+		return style.Palette.Background
+	}
+
+	pg := ui.Box().Key("gl-page").Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Dynamic(func() style.Attr {
+			back := backAnim.Get()
+			if back <= 0.001 {
+				return style.Attr{}
+			}
+			return style.Scale(lerp(1, glanceBackScale, back))
+		}),
+	)
+	pg.Children(func() {
+		page()
+		ui.Show(func() bool { return backAnim.Get() > 0.001 }, func() {
+			// Zen fades the page to 30% over its toolbar. A native
+			// web view does not take a fractional opacity well, so
+			// the toolbar's colour is laid over the page instead,
+			// at 70%: the same blend.
+			ui.Box().Key("gl-dim").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Background(func() style.Color {
+					under := style.RGB(226, 226, 230)
+					if c.Theme().Dark {
+						under = style.RGB(30, 30, 33)
+					}
+					return withAlpha(under, (1-glanceBackOpacity)*backAnim.Get())
+				}),
+			)
+		})
+	})
+
+	ui.Show(func() bool { return g.phase.Get() != glanceIdle && g.view.Get() != nil }, func() {
+		ui.Show(func() bool { return g.phase.Get() == glanceOpen }, func() {
 			// A click beside the card closes it; so does Escape, wherever
 			// the focus is.
-			bd := ui.Box(c.Key("gl-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Label("Close Glance")
-			if bd.Clicked() {
-				g.close()
-			}
-			c.OnWindowShortcut(0, ui.KeyEscape, g.close)
+			ui.Box().Key("gl-backdrop").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			).Label("Close Glance").OnClick(g.close)
+			ui.Shortcut(0, ui.KeyEscape, g.close)
+		})
+
+		type frameGeom struct {
+			f      glanceRect
+			rest   glanceRect
+			area   glanceRect
+			radius float32
+			sx, sy float32
+			atRest bool
 		}
-		full := glanceRect{0, top, g.area.W, max(g.area.H-top, 1)}
-		rest := lerpRect(g.card, full, ex)
-		f := glanceFrame(g.from, rest, p, g.area.H)
-		radius := lerp(glanceRadius, 0, ex)
-		sx, sy := f.W/rest.W, f.H/rest.H
+		geom := ui.NewMemo(func() frameGeom {
+			ar := areaRect()
+			top := g.host.topInset()
+			card := cardRect()
+			ex := exAnim.Get()
+			p := pAnim.Get()
+			full := glanceRect{0, top, ar.W, max(ar.H-top, 1)}
+			rest := lerpRect(card, full, ex)
+			f := glanceFrame(g.from.Get(), rest, p, ar.H)
+			radius := lerp(glanceRadius, 0, ex)
+			sx, sy := f.W/max(rest.W, 1), f.H/max(rest.H, 1)
+			atRest := (sx == 1 && sy == 1) || (math.Abs(float64(sx-1)) <= 0.0005 && math.Abs(float64(sy-1)) <= 0.0005)
+			return frameGeom{f: f, rest: rest, area: ar, radius: radius, sx: sx, sy: sy, atRest: atRest}
+		})
+
 		// The card's background, its web view and the veil over it are
 		// siblings, each placed where the card is and scaled about its
 		// top-left corner. A web view inside a transformed box is clipped
 		// in that box's own coordinates, which cut the page short of the
 		// card's bottom; placed directly, it is clipped by the page area.
-		place := func(e ui.Element) ui.Element {
-			e = e.Absolute().Left(f.X).Top(f.Y).Size(rest.W, rest.H).Radius(radius)
-			if math.Abs(float64(sx-1)) > 0.0005 || math.Abs(float64(sy-1)) > 0.0005 {
+		placeAttr := style.Dynamic(func() style.Attr {
+			gm := geom.Get()
+			if !gm.atRest {
 				// Only while it flies: at rest the card has no transform.
-				e = e.TransformOrigin(0, 0).Scale(max(sx, 0.001), max(sy, 0.001))
+				return style.Of(
+					style.Position(style.Absolute),
+					style.Left(gm.f.X),
+					style.Top(gm.f.Y),
+					style.Width(gm.rest.W),
+					style.Height(gm.rest.H),
+					style.Radius(gm.radius),
+					style.Origin(0, 0),
+					style.ScaleX(max(gm.sx, 0.001)),
+					style.ScaleY(max(gm.sy, 0.001)),
+				)
 			}
-			return e
-		}
-		card := place(ui.Box(c.Key("gl-card"))).Background(cardBg)
-		if ex < 0.999 {
-			// Zen's big shadow: centred and soft. One dropped below the
-			// card read as a dark band under it on the dimmed page.
-			card.Shadow(0, 0, 18, 0, ui.RGBA(0, 0, 0, 0.22*(1-ex)))
-		}
-		if sx == 1 && sy == 1 || math.Abs(float64(sx-1)) <= 0.0005 && math.Abs(float64(sy-1)) <= 0.0005 {
-			// At rest the web view is laid out, not placed: a layer over
-			// the page area padded to the card, the web view filling it.
-			// Placed absolutely at a size, a web view lost the bottom of
-			// its page on macOS. The layer takes the clicks beside the
-			// card (its padding) and closes the glance, as the backdrop
-			// under it does while the card flies.
-			layer := ui.Box(c.Key("gl-rest")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Label("Close Glance").
-				Padding(f.Y, max(g.area.W-f.X-f.W, 0), max(g.area.H-f.Y-f.H, 0), f.X)
-			layer.Children(func() { ui.WebView(c, g.view).Fill().Radius(radius) })
-			if layer.Clicked() && g.phase == glanceOpen {
-				g.close()
-			}
-		} else {
-			place(ui.WebView(c, g.view))
-		}
-		if fade < 0.999 {
-			// The page fades in (and out) under the card's colour.
-			place(ui.Box(c.Key("gl-veil"))).Background(withAlpha(cardBg, 1-fade))
-		}
-		if btn > 0.01 {
-			g.drawButtons(c, th, btn, rest)
-		}
-	})
+			return style.Of(
+				style.Position(style.Absolute),
+				style.Left(gm.f.X),
+				style.Top(gm.f.Y),
+				style.Width(gm.rest.W),
+				style.Height(gm.rest.H),
+				style.Radius(gm.radius),
+			)
+		})
 
-	// The motion ends: a closed glance goes, an expanded one becomes the page.
-	switch {
-	case g.phase == glanceClosing && (reduce || (p <= 0.001 && el.Settled(pKey))):
-		g.win.Update(func() {
-			if g.phase == glanceClosing && g.gen == gen {
-				g.drop()
+		ui.Box().Key("gl-card").Style(
+			placeAttr,
+			style.Background(cardBg),
+			style.Dynamic(func() style.Attr {
+				ex := exAnim.Get()
+				if ex >= 0.999 {
+					return style.Shadow(style.BoxShadow{})
+				}
+				// Zen's big shadow: centred and soft. One dropped below the
+				// card read as a dark band under it on the dimmed page.
+				return style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 18, Spread: 0, Color: style.RGBA(0, 0, 0, 0.22*(1-ex))})
+			}),
+		)
+
+		ui.DynamicOn(func() struct {
+			v      *mygo.WebView
+			atRest bool
+		} {
+			return struct {
+				v      *mygo.WebView
+				atRest bool
+			}{v: g.view.Get(), atRest: geom.Get().atRest}
+		}, func(st struct {
+			v      *mygo.WebView
+			atRest bool
+		}) {
+			if st.v == nil {
+				return
+			}
+			if st.atRest {
+				// At rest the web view is laid out, not placed: a layer over
+				// the page area padded to the card, the web view filling it.
+				// Placed absolutely at a size, a web view lost the bottom of
+				// its page on macOS. The layer takes the clicks beside the
+				// card (its padding) and closes the glance, as the backdrop
+				// under it does while the card flies.
+				layer := ui.Box().Key("gl-rest").Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+					style.Padding(func() style.Edges {
+						gm := geom.Get()
+						return style.Pad(gm.f.Y, max(gm.area.W-gm.f.X-gm.f.W, 0), max(gm.area.H-gm.f.Y-gm.f.H, 0), gm.f.X)
+					}),
+				).Label("Close Glance").OnClick(func() {
+					if g.phase.Peek() == glanceOpen {
+						g.close()
+					}
+				})
+				layer.Children(func() {
+					ui.WebView(st.v).Style(
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Radius(func() float32 { return geom.Get().radius }),
+					)
+				})
+			} else {
+				ui.WebView(st.v).Style(placeAttr)
 			}
 		})
-	case g.phase == glanceExpanding && (reduce || (ex >= 0.999 && el.Settled(eKey))):
-		g.win.Update(func() {
-			if g.phase == glanceExpanding && g.gen == gen {
-				g.finishExpand()
-			}
+
+		ui.Show(func() bool { return fadeAnim.Get() < 0.999 }, func() {
+			// The page fades in (and out) under the card's colour.
+			ui.Box().Key("gl-veil").Style(
+				placeAttr,
+				style.Background(func() style.Color {
+					return withAlpha(c.Theme().Resolve(cardBg()), 1-fadeAnim.Get())
+				}),
+			)
 		})
-	}
+
+		ui.Show(func() bool { return btnAnim.Get() > 0.01 }, func() {
+			g.drawButtons(btnAnim, func() glanceRect { return geom.Get().rest }, areaRect)
+		})
+	})
 }
 
 // drawButtons draws the column of round buttons beside the card: close,
 // expand, copy link. They slide in from the card once it has opened.
-func (g *glance) drawButtons(c *ui.Context, th *ui.Theme, shown float32, card glanceRect) {
-	bg, hover, fg := ui.RGB(28, 28, 28), ui.RGB(41, 41, 41), ui.RGB(255, 255, 255)
-	if th.Dark {
-		bg, hover, fg = ui.RGB(226, 226, 226), ui.RGB(204, 204, 204), ui.RGB(28, 28, 28)
-	}
-	x := card.X + card.W + 12
-	inside := x+glanceButton > g.area.W
-	if inside {
-		x = card.X + card.W - glanceButton - 10 // no room beside: over the card's corner
-	}
-	col := ui.Column(c.Key("gl-buttons")).Absolute().Left(x).Top(card.Y+12).Gap(10).
-		Translate(-20*(1-shown), 0).Opacity(shown)
+func (g *glance) drawButtons(shown *ui.Animated, card func() glanceRect, area func() glanceRect) {
+	col := ui.Column().Key("gl-buttons").Style(
+		style.Position(style.Absolute),
+		style.Gap(10),
+		style.Left(func() style.Length {
+			cd := card()
+			ar := area()
+			x := cd.X + cd.W + 12
+			if x+glanceButton > ar.W {
+				x = cd.X + cd.W - glanceButton - 10 // no room beside: over the card's corner
+			}
+			return style.Px(x)
+		}),
+		style.Top(func() style.Length { return style.Px(card().Y + 12) }),
+		ui.LiveOpacity(shown),
+		style.X(func() float32 { return -20 * (1 - shown.Get()) }),
+	)
 	col.Children(func() {
-		copied := time.Since(g.copied) < 1500*time.Millisecond
-		copyLabel := "Copy Link"
-		if copied {
-			copyLabel = "Copied"
-		}
-		expandLabel := "Open"
-		if g.a.policy != nil && g.a.policy.Navigate(g.url, true) != navigation.Internal {
-			expandLabel = "Open in Browser"
-		}
-		items := []struct {
-			key, label string
-			icon       *ui.SVG
-			do         func()
-		}{
-			{"close", "Close", glanceIconClose, g.close},
-			{"expand", expandLabel, glanceIconExpand, g.expandOrOpen},
-			{"copy", copyLabel, glanceIconLink, g.copyLink},
-		}
-		for _, it := range items {
-			b := ui.Box(c.Key("gl-b-"+it.key)).Size(glanceButton, glanceButton).Radius(glanceButton/2).Center().
-				Role(ui.RoleButton).Label(it.label).Tooltip(it.label).Shadow(0, 0, 12, 1, ui.RGBA(0, 0, 0, 0.07))
-			s := float32(1)
-			switch {
-			case b.Pressed():
-				s = 0.98
-				b.Background(hover)
-			case b.Hovered():
-				s = 1.02
-				b.Background(hover)
-			default:
-				b.Background(bg)
+		// Close
+		ui.Box().Key("gl-b-close").Style(glanceBtnStyle).
+			Role(ui.RoleButton).Label("Close").Tooltip("Close").
+			OnClick(g.close).
+			Children(func() { ui.Icon(glanceIconClose).Style(style.FontSize(16)) })
+
+		// Expand / Open in Browser
+		expandLabel := func() string {
+			if g.a.policy != nil && g.a.policy.Navigate(g.url.Get(), true) != navigation.Internal {
+				return "Open in Browser"
 			}
-			b.Scale(s, s)
-			icon := it.icon
-			if it.key == "copy" && copied {
-				icon = glanceIconCheck
-			}
-			b.Children(func() { ui.Icon(c, icon).FontSize(16).TextColor(fg) })
-			if b.Clicked() {
-				it.do()
-			}
+			return "Open"
 		}
+		ui.Box().Key("gl-b-expand").Style(glanceBtnStyle).
+			Role(ui.RoleButton).Label(expandLabel).Tooltip(expandLabel).
+			OnClick(g.expandOrOpen).
+			Children(func() { ui.Icon(glanceIconExpand).Style(style.FontSize(16)) })
+
+		// Copy Link
+		copyLabel := func() string {
+			if g.copied.Get() {
+				return "Copied"
+			}
+			return "Copy Link"
+		}
+		ui.Box().Key("gl-b-copy").Style(glanceBtnStyle).
+			Role(ui.RoleButton).Label(copyLabel).Tooltip(copyLabel).
+			OnClick(g.copyLink).
+			Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if g.copied.Get() {
+						return glanceIconCheck
+					}
+					return glanceIconLink
+				}).Style(style.FontSize(16))
+			})
 	})
 }
 
 // expandOrOpen expands an app page into the window and sends a page that
 // leaves the app to the browser. Main thread.
 func (g *glance) expandOrOpen() {
-	if g.a.policy != nil && g.a.policy.Navigate(g.url, true) != navigation.Internal {
-		g.a.openLink(g.url)
+	u := g.url.Peek()
+	if g.a.policy != nil && g.a.policy.Navigate(u, true) != navigation.Internal {
+		g.a.openLink(u)
 		g.close()
 		return
 	}
@@ -717,9 +890,16 @@ func (g *glance) expandOrOpen() {
 }
 
 func (g *glance) copyLink() {
-	mygo.Clipboard.WriteText(g.url)
-	g.copied = time.Now()
-	time.AfterFunc(1600*time.Millisecond, g.win.Invalidate)
+	mygo.Clipboard.WriteText(g.url.Peek())
+	g.copied.Set(true)
+	if g.copyTimer != nil {
+		g.copyTimer.Stop()
+	}
+	g.copyTimer = time.AfterFunc(1600*time.Millisecond, func() {
+		if g.win != nil {
+			g.win.Update(func() { g.copied.Set(false) })
+		}
+	})
 }
 
 // Lucide icons (ISC licence).
@@ -735,8 +915,8 @@ func glanceSVG(paths string) *ui.SVG {
 }
 
 // withAlpha is col at opacity a (0..1).
-func withAlpha(col ui.Color, a float32) ui.Color {
-	return ui.RGBA(col.R, col.G, col.B, max(0, min(1, a)))
+func withAlpha(col style.Color, a float32) style.Color {
+	return style.RGBA(col.R, col.G, col.B, max(0, min(1, a)))
 }
 
 // pinnedTabPage reports whether p is the page of a pinned tab.

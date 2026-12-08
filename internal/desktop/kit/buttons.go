@@ -3,6 +3,7 @@ package kit
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -58,26 +59,41 @@ func buttonGeometry(v Variant, h float32, iconOnly bool) btnGeom {
 
 // FocusMark shows keyboard focus on a control without a ring: the caller
 // gives it the hover fill, and this adds a short 1.5 pt accent underline
-// centred at its foot. Call it inside the control's children, with its
-// FocusVisible; width is the underline's (0: 18 pt).
-func FocusMark(c *ui.Context, show bool, width float32) {
-	if !show {
-		return
-	}
+// centred at its foot. Call it inside the control's children, passing the
+// control element; width is the underline's (0: 18 pt).
+func FocusMark(owner ui.Element, width float32) {
 	if width <= 0 || width > 18 {
 		width = 18
 	}
-	p := design.Of(c)
-	ui.Row(c.Key("focus")).Absolute().Left(0).Right(0).Bottom(2.5).Justify(ui.Center).PassThrough().AccessHidden(true).Children(func() {
-		ui.Box(c).Width(width).Height(1.5).Radius(0.75).Background(p.Accent)
+	ui.Show(owner.FocusVisible, func() {
+		ui.Row().Key("focus").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(2.5), style.Justify(style.Center)).PassThrough(true).AccessHidden(true).Children(func() {
+			ui.Box().Style(style.Width(width), style.Height(1.5), style.Radius(0.75), style.Background(ldAccent))
+		})
 	})
 }
+
+var (
+	ldHover        = style.LightDark(design.Light.Hover, design.Dark.Hover)
+	ldPressed      = style.LightDark(design.Light.Pressed, design.Dark.Pressed)
+	ldDanger       = style.LightDark(design.Light.Danger, design.Dark.Danger)
+	ldSuccess      = style.LightDark(design.Light.Success, design.Dark.Success)
+	ldAccentText   = style.LightDark(design.Light.AccentText, design.Dark.AccentText)
+	ldButtonFill   = style.LightDark(design.Light.ButtonFill, design.Dark.ButtonFill)
+	ldButtonHover  = style.LightDark(design.Light.ButtonHover, design.Dark.ButtonHover)
+	ldButtonStroke = style.LightDark(design.Light.ButtonStroke, design.Dark.ButtonStroke)
+	ldBorder       = style.LightDark(design.Light.Border, design.Dark.Border)
+
+	ldAccentHover   = style.LightDark(design.Light.Accent.MixOklab(style.RGB(255, 255, 255), 0.08), design.Dark.Accent.MixOklab(style.RGB(255, 255, 255), 0.08))
+	ldAccentPressed = style.LightDark(design.Light.Accent.MixOklab(style.RGB(0, 0, 0), 0.08), design.Dark.Accent.MixOklab(style.RGB(0, 0, 0), 0.08))
+	ldDangerHover   = style.LightDark(design.Light.Danger.MixOklab(style.RGB(255, 255, 255), 0.08), design.Dark.Danger.MixOklab(style.RGB(255, 255, 255), 0.08))
+	ldDangerPressed = style.LightDark(design.Light.Danger.MixOklab(style.RGB(0, 0, 0), 0.08), design.Dark.Danger.MixOklab(style.RGB(0, 0, 0), 0.08))
+	ldButtonPressed = style.LightDark(design.Light.ButtonHover.MixOklab(style.RGB(0, 0, 0), 0.06), design.Dark.ButtonHover.MixOklab(style.RGB(0, 0, 0), 0.06))
+)
 
 // Button is mypack's button. Hover brightens, press sinks on a spring,
 // and Loading morphs the label into a spinner in the same slot (the button
 // keeps its width).
-func Button(c *ui.Context, label string, o ButtonOpts) ui.Element {
-	p := design.Of(c)
+func Button(label string, o ButtonOpts) ui.Element {
 	h := o.Size
 	if h == 0 {
 		h = design.Control
@@ -92,97 +108,98 @@ func Button(c *ui.Context, label string, o ButtonOpts) ui.Element {
 		fs = design.FontBodyLG
 	}
 	g := buttonGeometry(o.Variant, h, label == "")
-	b := ui.ButtonBase(c).Label(label).Row().Height(g.h).Gap(6).AlignItems(ui.Center).Justify(ui.Center).
-		Radius(g.radius).FontSize(fs).FontWeight(design.WeightMedium).
-		Cursor(ui.CursorPointer).Transition(design.Transition(c)).Shrink(0).FocusRing(false)
-	padX := g.padX
-	if g.w > 0 {
-		b.Width(g.w)
+	attrs := []style.Attr{
+		style.Direction(style.Horizontal),
+		style.Height(g.h),
+		style.Gap(6),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(g.radius),
+		style.FontSize(fs),
+		style.FontWeight(style.Weight(design.WeightMedium)),
+		style.Cursor(style.CursorPointer),
+		style.NoShrink(true),
+		style.Padding(0, g.padX),
+		design.Transition(),
+		PressStyle(0),
 	}
-	b.PaddingX(padX)
+	if g.w > 0 {
+		attrs = append(attrs, style.Width(g.w))
+	}
 	if o.Grow {
-		b.Grow(1)
+		attrs = append(attrs, style.Grow(1))
 	}
 	disabled := o.Disabled || o.Loading
-	b.Disabled(disabled)
-	kbd := b.FocusVisible() && !disabled
-	hov, pr := (b.Hovered() || kbd) && !disabled, b.Pressed() && !disabled
-	var fg ui.Color
+	var fg style.Color
 	switch o.Variant {
 	case Primary, Danger, GlassProminent:
-		// Flat: the accent (or red), a step lighter on hover and darker
-		// when pressed. No gradient, no highlight, no glow.
-		bg := p.Accent
+		bg, bgHov, bgPr := ldAccent, ldAccentHover, ldAccentPressed
 		if o.Variant == Danger {
-			bg = p.Danger
+			bg, bgHov, bgPr = ldDanger, ldDangerHover, ldDangerPressed
 		}
-		switch {
-		case pr:
-			bg = bg.MixOklab(ui.RGB(0, 0, 0), 0.08)
-		case hov:
-			bg = bg.MixOklab(ui.RGB(255, 255, 255), 0.08)
-		}
-		b.Background(bg)
-		fg = p.TextOnAccent
-		b.FontWeight(design.WeightSemibold)
+		fg = ldTextOnAcc
+		attrs = append(attrs,
+			style.Background(bg),
+			style.TextColor(fg),
+			style.FontWeight(style.Weight(design.WeightSemibold)),
+			style.Hover(style.Background(bgHov)),
+			style.FocusVisible(style.Background(bgHov)),
+			style.Pressed(style.Background(bgPr)),
+		)
 	case Ghost:
-		fg = p.TextSecondary
-		if hov {
-			b.Background(p.Hover)
-			fg = p.Text
-		}
-		if pr {
-			b.Background(p.Pressed)
-		}
+		fg = ldTextSecondary
+		attrs = append(attrs,
+			style.TextColor(fg),
+			style.Hover(style.Background(ldHover), style.TextColor(ldText)),
+			style.FocusVisible(style.Background(ldHover), style.TextColor(ldText)),
+			style.Pressed(style.Background(ldPressed), style.TextColor(ldText)),
+		)
 	case Plain:
-		fg = p.AccentText
-		if hov {
-			b.Background(p.Hover)
-		}
+		fg = ldAccentText
+		attrs = append(attrs,
+			style.TextColor(fg),
+			style.Hover(style.Background(ldHover)),
+			style.FocusVisible(style.Background(ldHover)),
+		)
 	default:
-		// Secondary: a flat subtle fill with a 1 px hairline.
-		bg := p.ButtonFill
-		if hov {
-			bg = p.ButtonHover
-		}
-		if pr {
-			bg = bg.MixOklab(ui.RGB(0, 0, 0), 0.06)
-		}
-		b.Background(bg).Border(1, p.ButtonStroke)
-		fg = p.Text
+		fg = ldText
 		if o.Danger {
-			fg = p.Danger
+			fg = ldDanger
 		}
+		attrs = append(attrs,
+			style.Background(ldButtonFill),
+			style.BorderWidth(1),
+			style.BorderColor(ldButtonStroke),
+			style.TextColor(fg),
+			style.Hover(style.Background(ldButtonHover)),
+			style.FocusVisible(style.Background(ldButtonHover)),
+			style.Pressed(style.Background(ldButtonPressed)),
+		)
 	}
-	Press(b, false, pr, 0)
 	if o.Disabled && !o.Loading {
-		b.Opacity(0.45)
+		attrs = append(attrs, style.Opacity(0.45))
 	}
-	b.TextColor(fg)
+	b := ui.ButtonBase().Label(label).Style(attrs...).FocusRing(false).Disabled(disabled)
 	isz := fs + 1
 	b.Children(func() {
-		FocusMark(c, kbd, g.h/2)
-		// The content fades out under the spinner while loading, keeping
-		// the button's width.
-		show := float32(1)
+		FocusMark(b, g.h/2)
+		showOp := float32(1)
 		if o.Loading {
-			show = 0
+			showOp = 0
 		}
-		content := ui.Row(c).Gap(6).AlignItems(ui.Center)
-		content.Opacity(content.AnimateTo("show", show, design.SpringSoft))
-		content.Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Opacity(showOp)).Children(func() {
 			if o.Icon != nil {
-				Glyph(c, o.Icon, isz, fg)
+				ui.Icon(o.Icon).Style(style.FontSize(isz), style.NoShrink(true)).AccessHidden(true)
 			}
 			if label != "" {
-				ui.Text(c, label).SingleLine()
+				ui.Text(label).Style(style.SingleLine(true))
 			}
 			if o.Trailing != nil {
-				Glyph(c, o.Trailing, isz-1, fg).Opacity(0.85)
+				ui.Icon(o.Trailing).Style(style.FontSize(isz-1), style.Opacity(0.85), style.NoShrink(true)).AccessHidden(true)
 			}
 		})
 		if o.Loading {
-			ui.Row(c).Absolute().Fill().Center().Children(func() { Spinner(c, isz, fg) })
+			ui.Row().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() { Spinner(isz, fg) })
 		}
 	})
 	tip := o.Tooltip
@@ -199,65 +216,73 @@ func Button(c *ui.Context, label string, o ButtonOpts) ui.Element {
 }
 
 // IconButton is a borderless square icon button with a tooltip.
-func IconButton(c *ui.Context, ic *ui.SVG, title string) ui.Element {
-	p := design.Of(c)
-	b := ui.ButtonBase(c).Label(title).Size(28, 28).Center().Radius(PillRadius(28)).FocusRing(false).
-		Cursor(ui.CursorPointer).Transition(design.Transition(c)).Shrink(0)
-	fg := p.TextSecondary
-	if b.Hovered() || b.FocusVisible() {
-		b.Background(p.Hover)
-		fg = p.Text
-	}
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	}
-	Press(b, false, b.Pressed(), 0)
-	b.Children(func() { Glyph(c, ic, 16, fg); FocusMark(c, b.FocusVisible(), 9) })
+func IconButton(ic *ui.SVG, title string) ui.Element {
+	b := ui.ButtonBase().Label(title).Style(
+		style.Width(28), style.Height(28),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(PillRadius(28)),
+		style.Cursor(style.CursorPointer), style.NoShrink(true),
+		style.TextColor(ldTextSecondary),
+		style.Hover(style.Background(ldHover), style.TextColor(ldText)),
+		style.FocusVisible(style.Background(ldHover), style.TextColor(ldText)),
+		style.Pressed(style.Background(ldPressed), style.TextColor(ldText)),
+		design.Transition(),
+		PressStyle(0),
+	).FocusRing(false)
+	b.Children(func() {
+		ui.Icon(ic).Style(style.FontSize(16), style.NoShrink(true)).AccessHidden(true)
+		FocusMark(b, 9)
+	})
 	b.Tooltip(title)
 	return b
 }
 
 // GlassIcon is a round toolbar button holding one icon: a raised chip, or
 // the accent chip when prominent.
-func GlassIcon(c *ui.Context, ic *ui.SVG, title, hotkey string, prominent bool) ui.Element {
-	p := design.Of(c)
-	const s = design.ToolbarControl
-	b := ui.ButtonBase(c).Label(title).Size(s, s).Center().Radius(PillRadius(s)).FocusRing(false).Cursor(ui.CursorPointer).Shrink(0).
-		Transition(design.Transition(c))
-	fg := p.Text
-	hov, pr := b.Hovered() || b.FocusVisible(), b.Pressed()
-	if prominent {
-		bg := p.Accent
-		switch {
-		case pr:
-			bg = bg.MixOklab(ui.RGB(0, 0, 0), 0.08)
-		case hov:
-			bg = bg.MixOklab(ui.RGB(255, 255, 255), 0.08)
-		}
-		b.Background(bg)
-		fg = p.TextOnAccent
-	} else {
-		fg = p.TextSecondary
-		if hov {
-			b.Background(p.Hover)
-			fg = p.Text
-		}
-		if pr {
-			b.Background(p.Pressed)
-		}
+func GlassIcon(ic *ui.SVG, title, hotkey string, prominent bool) ui.Element {
+	const sz = design.ToolbarControl
+	attrs := []style.Attr{
+		style.Width(sz), style.Height(sz),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(PillRadius(sz)),
+		style.Cursor(style.CursorPointer), style.NoShrink(true),
+		design.Transition(),
+		PressStyle(0),
 	}
-	Press(b, false, pr, 0)
+	if prominent {
+		attrs = append(attrs,
+			style.Background(ldAccent),
+			style.TextColor(ldTextOnAcc),
+			style.Hover(style.Background(ldAccentHover)),
+			style.FocusVisible(style.Background(ldAccentHover)),
+			style.Pressed(style.Background(ldAccentPressed)),
+		)
+	} else {
+		attrs = append(attrs,
+			style.TextColor(ldTextSecondary),
+			style.Hover(style.Background(ldHover), style.TextColor(ldText)),
+			style.FocusVisible(style.Background(ldHover), style.TextColor(ldText)),
+			style.Pressed(style.Background(ldPressed), style.TextColor(ldText)),
+		)
+	}
+	b := ui.ButtonBase().Label(title).Style(attrs...).FocusRing(false)
+	hovered := ui.NewSignal(false)
+	if prominent {
+		b.OnHover(func(in bool) { hovered.Set(in) })
+	}
 	b.Children(func() {
-		FocusMark(c, b.FocusVisible(), s/2-5)
-		g := Glyph(c, ic, 17, fg)
+		FocusMark(b, sz/2-5)
+		g := ui.Icon(ic).Style(style.FontSize(17), style.NoShrink(true)).AccessHidden(true)
 		if prominent {
 			// The plus turns a quarter on hover: the same strokes, a hint
 			// of "make".
-			turn := float32(0)
-			if hov {
-				turn = 90
-			}
-			g.Rotate(g.AnimateTo("turn", turn, design.Spring))
+			turn := ui.Spring(func() float32 {
+				if hovered.Get() || b.FocusVisible() {
+					return 90
+				}
+				return 0
+			})
+			g.Style(style.Dynamic(func() style.Attr { return style.Rotate(turn.Get()) }))
 		}
 	})
 	tip := title
@@ -268,37 +293,54 @@ func GlassIcon(c *ui.Context, ic *ui.SVG, title, hotkey string, prominent bool) 
 	return b
 }
 
-// CopyButton copies content to the clipboard and reports it; its icon
-// becomes a check for a moment.
-func CopyButton(c *ui.Context, content, title string) bool {
-	p := design.Of(c)
-	b := ui.ButtonBase(c).Label(title).Size(28, 28).Center().Radius(PillRadius(28)).FocusRing(false).Cursor(ui.CursorPointer).Shrink(0)
-	at := ui.Local(b, "copied", func() time.Time { return time.Time{} })
-	done := time.Since(*at) < 1400*time.Millisecond
-	if b.Hovered() || b.FocusVisible() {
-		b.Background(p.Hover)
-	}
+// CopyButton copies content to the clipboard; its icon becomes a check for a moment.
+func CopyButton(content, title string) ui.Element {
+	c := ui.Current()
+	done := ui.NewSignal(false)
+	var cancelTimer func()
+	b := ui.ButtonBase().Label(title).Style(
+		style.Width(28), style.Height(28),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(PillRadius(28)),
+		style.Cursor(style.CursorPointer), style.NoShrink(true),
+		style.Hover(style.Background(ldHover)),
+		style.FocusVisible(style.Background(ldHover)),
+	).FocusRing(false)
 	b.Children(func() {
-		FocusMark(c, b.FocusVisible(), 9)
-		if done {
-			Pop(Glyph(c.Key("ok"), icons.Check, 15, p.Success))
-			c.After(1400*time.Millisecond - time.Since(*at))
-		} else {
-			Glyph(c.Key("cp"), icons.Copy, 15, p.TextSecondary)
-		}
+		FocusMark(b, 9)
+		ui.Show(done.Get, func() {
+			Pop(Glyph(icons.Check, 15, ldSuccess)).Key("copied")
+		}, func() {
+			Glyph(icons.Copy, 15, ldTextSecondary).Key("copy")
+		})
 	})
 	b.Tooltip(title)
-	if b.Clicked() {
+	b.OnClick(func() {
 		c.WriteClipboard(content)
-		*at = time.Now()
-		return true
-	}
-	return false
+		done.Set(true)
+		if cancelTimer != nil {
+			cancelTimer()
+		}
+		cancelTimer = c.After(1400*time.Millisecond, func() { done.Set(false) })
+	})
+	ui.OnCleanup(func() {
+		if cancelTimer != nil {
+			cancelTimer()
+		}
+	})
+	return b
 }
 
 // Kbd shows a keyboard shortcut as key chips.
-func Kbd(c *ui.Context, keys string) ui.Element {
-	p := design.Of(c)
-	return ui.Text(c, HotkeyText(keys)).FontSize(design.FontCaption).FontWeight(design.WeightMedium).TextColor(p.TextSecondary).
-		Padding(1, 6).Radius(5).Background(p.Fill).Border(0.5, p.Border).AccessHidden(true)
+func Kbd(keys string) ui.Element {
+	return ui.Text(HotkeyText(keys)).Style(
+		style.FontSize(design.FontCaption),
+		style.FontWeight(style.Weight(design.WeightMedium)),
+		style.TextColor(ldTextSecondary),
+		style.Padding(1, 6),
+		style.Radius(5),
+		style.Background(ldFill),
+		style.BorderWidth(0.5),
+		style.BorderColor(ldBorder),
+	).AccessHidden(true)
 }

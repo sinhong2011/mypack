@@ -121,6 +121,26 @@ type App struct {
 
 	tray     *mygo.Tray
 	quitting bool
+
+	// rev is bumped on the main thread whenever App state changes, so
+	// reactive views (main window, Settings window, etc.) update in place.
+	rev *ui.Signal[uint64]
+}
+
+// ensureSignals lazily initializes reactive signals (used by headless tests
+// that construct &App{} directly).
+func (a *App) ensureSignals() {
+	if a.rev == nil {
+		a.rev = ui.NewSignal[uint64](0)
+	}
+}
+
+// bump notifies reactive views that App state changed. Must be called on the
+// main/UI thread (or from a handler / win.Update).
+func (a *App) bump() {
+	if a.rev != nil {
+		a.rev.Set(a.rev.Peek() + 1)
+	}
 }
 
 type toastReq struct {
@@ -139,6 +159,7 @@ func Run(svc appservice.Service) error {
 		rtBusy: map[string]string{}, rtProg: map[string]float64{},
 		watch: map[string]string{}, successAt: map[string]time.Time{}, scenes: map[string]sceneMark{}, editors: map[string]*editorState{},
 		reloadWant: map[string]bool{},
+		rev:        ui.NewSignal[uint64](0),
 	}
 	a.section = section(a.ui.Section)
 	switch a.section {
@@ -213,12 +234,10 @@ func Run(svc appservice.Service) error {
 				a.win.Hide()
 			}
 		})
-		kit.Invalidate = func() {
-			if a.win != nil {
-				a.win.Invalidate()
-			}
-			a.redrawSettings()
-		}
+		// kit calls Invalidate from background goroutines (icon art), and
+		// bump sets a signal, which must happen on the UI thread. One bump
+		// redraws both the main and Settings windows.
+		kit.Invalidate = func() { mygo.RunOnMain(a.bump) }
 		svc.Subscribe(a.onEvent)
 		// CLI and MCP write the same database from other processes. Poll so
 		// this already-open Library reloads instead of keeping its startup lists.
@@ -320,24 +339,21 @@ func (a *App) do(work func(ctx context.Context) error, done func(err error)) {
 			if done != nil {
 				done(err)
 			}
+			a.bump()
 		})
 	}()
 }
 
-// toast queues a toast (shown on the next frame).
+// toast queues a toast (shown on the next effect flush).
 func (a *App) toast(title, desc string, kind int) {
 	a.toasts = append(a.toasts, toastReq{title: title, desc: desc, kind: kind})
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 	a.redrawSettings()
 }
 
 func (a *App) toastAction(title, action string, fn func()) {
 	a.toasts = append(a.toasts, toastReq{title: title, action: action, fn: fn})
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 func (a *App) toastErr(err error) {
@@ -439,6 +455,7 @@ func (a *App) flushReload() {
 			a.loaded = true
 		}
 		a.syncTray()
+		a.bump()
 		if a.reloaded != nil {
 			a.reloaded()
 		}
@@ -466,7 +483,7 @@ func (a *App) onEvent(e appservice.Event) {
 		a.reload("settings")
 	case appservice.EventRuntimeProgress:
 		if a.win != nil {
-			a.win.Invalidate()
+			a.win.Update(func() { a.bump() })
 		}
 	case appservice.EventJobLog:
 		if e.Log == nil || a.win == nil {
@@ -476,6 +493,7 @@ func (a *App) onEvent(e appservice.Event) {
 		a.win.Update(func() {
 			if _, ok := a.logs[e.JobID]; ok {
 				a.logs[e.JobID] = append(a.logs[e.JobID], line)
+				a.bump()
 			}
 		})
 	case appservice.EventJobChanged, appservice.EventApprovalNeeded:
@@ -487,7 +505,7 @@ func (a *App) onEvent(e appservice.Event) {
 		if a.win == nil {
 			return
 		}
-		a.win.Update(func() { a.upsertJob(j) })
+		a.win.Update(func() { a.upsertJob(j); a.bump() })
 		if j.Status == domain.JobSucceeded || j.Status == domain.JobFailed || j.Status == domain.JobCancelled {
 			a.reload("projects", "installs", "storage", "runtimes")
 		}
@@ -617,9 +635,7 @@ func (a *App) nav(s section) {
 	a.ui.Section = string(s)
 	a.ui.ProjectID = a.projectID
 	a.ui.save()
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 func (a *App) openProject(id string, tab int) {
@@ -630,9 +646,7 @@ func (a *App) openProject(id string, tab int) {
 	a.ui.Section = string(secProject)
 	a.ui.ProjectID = id
 	a.ui.save()
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 // openExternalInput handles a URL/file given by the OS (open-with, deep link).

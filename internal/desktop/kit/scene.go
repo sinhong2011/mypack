@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -50,7 +51,7 @@ type SceneOpts struct {
 	Icon      []byte // the app icon (PNG)
 	Name      string // the site's name
 	Host      string // the site's host
-	Tint      ui.Color
+	Tint      style.Color
 	Height    float32
 	At        float64 // > 0: a still, Stage held at this time (seconds), simulated from the start
 	// IconSlot, if set, is given a real icon element laid over the painted
@@ -308,13 +309,13 @@ func stillSim(o SceneOpts) *sceneSim {
 
 // BuildScene draws the scene in a box of the given height, filling the
 // width of its parent.
-func BuildScene(c *ui.Context, o SceneOpts) ui.Element {
-	p := design.Of(c)
+func BuildScene(o SceneOpts) ui.Element {
+	p := design.Of()
 	h := o.Height
 	if h == 0 {
 		h = 300
 	}
-	reduced := Reduced(c)
+	reduced := Reduced()
 	art := artFor(o.Icon)
 	tint := o.Tint
 	if tint.A == 0 {
@@ -322,12 +323,12 @@ func BuildScene(c *ui.Context, o SceneOpts) ui.Element {
 		tint = top
 	}
 	tint.A = 255
-	e := ui.Box(c).Height(h).FillWidth().Role(ui.RoleImage).Label(o.Name)
+	e := ui.Box().Style(style.Height(h), style.Width(style.Fill)).Role(ui.RoleImage).Label(o.Name)
 	var sim *sceneSim
 	if o.At > 0 {
 		sim = stillSim(o)
 	} else {
-		sim = *ui.Local(e, "sim", func() *sceneSim { return newSceneSim(reduced) })
+		sim = newSceneSim(reduced)
 		first := !sim.applied.ok
 		sim.reduce = reduced || (first && o.StageAt.IsZero()) // an old result shows settled
 		state := sceneState(o)
@@ -355,29 +356,31 @@ func BuildScene(c *ui.Context, o SceneOpts) ui.Element {
 		s := min(r.W/sceneW, r.H/sceneH)
 		ox := r.X + (r.W-sceneW*s)/2
 		oy := r.Y + (r.H-sceneH*s)/2
-		pt.Transform(ui.Scaling(s, s).Then(ui.Translation(ox, oy)), 0, 0, func() {
+		pt.Transform(ui.Scaling(s, s).Then(ui.Translation(ox, oy)).Around(0, 0), func() {
 			drawScene(pt, p, sim, o, art, tint, details)
 		})
 		idle := !sim.reduce && sim.state == "running" && (sim.stage == SceneValidate || sim.sp[spMorph].x < .5)
 		switch {
 		case still:
 		case moving || idle:
-			pt.AnimationFrame()
+			pt.RepaintNext()
 		default:
 			sim.last = time.Time{} // idle: no frames until something changes
 		}
 	})
 	if o.IconSlot != nil && !still {
 		if g := sim.geometry(); g.iconRest {
-			if b := e.Bounds(); b.W > 0 {
-				s := min(b.W/sceneW, h/sceneH)
-				ox, oy := (b.W-sceneW*s)/2, (h-sceneH*s)/2
+			sz := e.Size()
+			ui.Show(func() bool { return sz.Get().Width > 0 }, func() {
+				b := sz.Peek()
+				s := min(b.Width/sceneW, h/sceneH)
+				ox, oy := (b.Width-sceneW*s)/2, (h-sceneH*s)/2
 				e.Children(func() {
-					ic := AppIconOpts(c, o.Icon, o.Name, g.fav.W*s, IconOpts{})
-					ic.Absolute().Left(ox + g.fav.X*s).Top(oy + g.fav.Y*s).PassThrough().AccessHidden(true)
+					ic := AppIconOpts(o.Icon, o.Name, g.fav.W*s, IconOpts{})
+					ic.Style(style.Position(style.Absolute), style.Left(ox+g.fav.X*s), style.Top(oy+g.fav.Y*s)).PassThrough(true).AccessHidden(true)
 					o.IconSlot(ic, o.Stage)
 				})
-			}
+			})
 		}
 	}
 	return e
@@ -425,13 +428,13 @@ func (s *sceneSim) geometry() sceneGeom {
 func f(v float64) float32 { return float32(v) }
 
 // sceneAlpha returns c at a times its own opacity.
-func sceneAlpha(c ui.Color, a float64) ui.Color {
+func sceneAlpha(c style.Color, a float64) style.Color {
 	c.A = uint8(math.Round(float64(c.A) * Clamp01(a)))
 	return c
 }
 
 // drawScene paints the scene (the reference's draw()).
-func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon *iconArt, site ui.Color, details bool) {
+func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon *iconArt, site style.Color, details bool) {
 	dk := p.Dark
 	m := Clamp01(s.sp[spMorph].x)
 	chrome := Clamp01(s.sp[spChrome].x)
@@ -441,7 +444,7 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 	// (As SVG's objectBoundingBox radius: an ellipse 55 % of the width by
 	// 55 % of the height, so it fades out inside the scene's edges.)
 	const hcx, hcy, hr = sceneW * .5, sceneH * .46, sceneW * .55
-	pt.Transform(ui.Translation(-hcx, -hcy).Then(ui.Scaling(1, sceneH/sceneW)).Then(ui.Translation(hcx, hcy)), 0, 0, func() {
+	pt.Transform(ui.Translation(-hcx, -hcy).Then(ui.Scaling(1, sceneH/sceneW)).Then(ui.Translation(hcx, hcy)).Around(0, 0), func() {
 		pt.FillRadialGradient(ui.Rect{X: hcx - hr, Y: hcy - hr, W: 2 * hr, H: 2 * hr}, ui.RadialGradient{Radius: hr,
 			Stops: []ui.GradientStop{{Color: sceneAlpha(site, .16), At: 0}, {Color: sceneAlpha(site, 0), At: 1}}}, 0)
 	})
@@ -449,12 +452,12 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 	// The Dock, sliding up at the end.
 	if d1 := Clamp01(s.sp[spDock].x); d1 > .01 {
 		ty := f(sceneLerp(70, 0, d1))
-		fill, stroke, slot, ink := ui.Hex("#ffffff"), ui.RGBA(14, 40, 90, .08), ui.Hex("#dde5f1"), ui.Hex("#0e1726")
+		fill, stroke, slot, ink := style.Hex("#ffffff"), style.RGBA(14, 40, 90, .08), style.Hex("#dde5f1"), style.Hex("#0e1726")
 		if dk {
-			fill, stroke, slot, ink = ui.Hex("#1f2633"), ui.RGBA(255, 255, 255, .08), ui.Hex("#2b3444"), ui.Hex("#eef3fb")
+			fill, stroke, slot, ink = style.Hex("#1f2633"), style.RGBA(255, 255, 255, .08), style.Hex("#2b3444"), style.Hex("#eef3fb")
 		}
 		dock := ui.Rect{X: 92, Y: dockY - 34 + ty, W: 216, H: 60}
-		pt.Shadow(dock, 22, 0, 6, 16, 0, sceneAlpha(ui.RGBA(11, 42, 107, .14), d1))
+		pt.Shadow(dock, 22, 0, 6, 16, 0, sceneAlpha(style.RGBA(11, 42, 107, .14), d1))
 		pt.FillPath(roundRect(dock.X, dock.Y, dock.W, dock.H, 22), sceneAlpha(fill, d1))
 		pt.StrokePath(roundRect(dock.X+.5, dock.Y+.5, dock.W-1, dock.H-1, 21.5), 1, sceneAlpha(stroke, d1))
 		for _, x := range []float32{118, 162, 282} {
@@ -468,9 +471,9 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 	g := s.geometry()
 	x, y, w, h, r := g.shape.X, g.shape.Y, g.shape.W, g.shape.H, g.radius
 	fade := Clamp01(s.sp[spFade].x)
-	paper := ui.Hex("#ffffff")
+	paper := style.Hex("#ffffff")
 	if dk {
-		paper = ui.Hex("#1e2635")
+		paper = style.Hex("#1e2635")
 	}
 	fill := paper
 	if m > 0 {
@@ -478,12 +481,12 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 	}
 	shape := roundRect(x, y, w, h, r)
 	// One soft shadow lifts it.
-	pt.Shadow(ui.Rect{X: x, Y: y, W: w, H: h}, r, 0, 12, 24, 0, sceneAlpha(ui.RGBA(11, 42, 107, .18), fade))
+	pt.Shadow(ui.Rect{X: x, Y: y, W: w, H: h}, r, 0, 12, 24, 0, sceneAlpha(style.RGBA(11, 42, 107, .18), fade))
 	pt.FillPath(shape, sceneAlpha(fill, fade))
 	if m < .2 {
-		hair := ui.RGBA(14, 40, 90, .08)
+		hair := style.RGBA(14, 40, 90, .08)
 		if dk {
-			hair = ui.RGBA(255, 255, 255, .08)
+			hair = style.RGBA(255, 255, 255, .08)
 		}
 		pt.StrokePath(roundRect(x+.5, y+.5, w-1, h-1, r-.5), 1, sceneAlpha(hair, (1-float64(m)*5)*fade))
 	}
@@ -493,22 +496,22 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 		// download's progress, and the page.
 		if chrome > .01 {
 			a := chrome * fade
-			for i, col := range []ui.Color{ui.Hex("#ff5f57"), ui.Hex("#febc2e"), ui.Hex("#28c840")} {
+			for i, col := range []style.Color{style.Hex("#ff5f57"), style.Hex("#febc2e"), style.Hex("#28c840")} {
 				pt.FillPath((&ui.Path{}).Circle(x+15+float32(i)*11, y+14, 3.6), sceneAlpha(col, a))
 			}
 			bx, bw, by, bh := x+52, w-64, y+6, float32(16)
-			bar := ui.Hex("#eef2f8")
+			bar := style.Hex("#eef2f8")
 			if dk {
-				bar = ui.Hex("#283142")
+				bar = style.Hex("#283142")
 			}
 			pt.FillPath(roundRect(bx, by, bw, bh, 8), sceneAlpha(bar, a))
 			if load := Clamp01(s.sp[spLoad].x); load > .005 {
 				pt.FillPath(roundRect(bx, by, bw*f(load), bh, 8), sceneAlpha(site, .2*a))
 				pt.FillPath(roundRect(bx+6, by+bh-2.5, max(0, (bw-12)*f(load)), 2, 1), sceneAlpha(site, a))
 			}
-			rule, line, ink := ui.RGBA(14, 40, 90, .06), ui.RGBA(14, 40, 90, .07), ui.RGBA(14, 23, 38, .55)
+			rule, line, ink := style.RGBA(14, 40, 90, .06), style.RGBA(14, 40, 90, .07), style.RGBA(14, 23, 38, .55)
 			if dk {
-				rule, line, ink = ui.RGBA(255, 255, 255, .06), ui.RGBA(255, 255, 255, .08), ui.RGBA(238, 243, 251, .6)
+				rule, line, ink = style.RGBA(255, 255, 255, .06), style.RGBA(255, 255, 255, .08), style.RGBA(238, 243, 251, .6)
 			}
 			if details {
 				host := o.Host
@@ -518,15 +521,16 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 				// Centred in the pill by its measured height, clipped to the
 				// pill with an ellipsis.
 				tx, tw := bx+22, bw-28
-				span := ui.Span{Text: host, Size: 9, Color: sceneAlpha(ink, a)}
-				w, lh := pt.MeasureText(0, span)
-				for w > tw && len([]rune(span.Text)) > 2 {
-					r := []rune(strings.TrimSuffix(span.Text, "…"))
-					span.Text = string(r[:len(r)-1]) + "…"
-					w, _ = pt.MeasureText(0, span)
+				text := host
+				st := style.FontSize(9)
+				layout := pt.ShapeText(text, st, 0)
+				for layout.Width > tw && len([]rune(text)) > 2 {
+					r := []rune(strings.TrimSuffix(text, "…"))
+					text = string(r[:len(r)-1]) + "…"
+					layout = pt.ShapeText(text, st, 0)
 				}
 				pt.Clip(ui.Rect{X: bx, Y: by, W: bw, H: bh}, 8, func() {
-					pt.RichText(tx, by+(bh-lh)/2, tw+4, span)
+					pt.Text(layout, tx, by+(bh-layout.Height)/2, sceneAlpha(ink, a))
 				})
 			}
 			pt.Fill(ui.Rect{X: x, Y: y + 28, W: w, H: 1}, sceneAlpha(rule, a), 0)
@@ -562,34 +566,34 @@ func drawScene(pt *ui.Painter, p *design.Palette, s *sceneSim, o SceneOpts, icon
 		} else {
 			bg := site
 			if m > .5 {
-				bg = ui.RGBA(255, 255, 255, .22)
+				bg = style.RGBA(255, 255, 255, .22)
 			}
 			pt.FillPath(roundRect(fv.X, fv.Y, fv.W, fv.H, fv.W*.26), sceneAlpha(bg, fade))
 			size := fv.W * .66
-			pt.RichText(fv.X+(fv.W-size*.62)/2, fv.Y+fv.H*.12, fv.W, ui.Span{Text: sceneLetter(o.Name, o.Host), Size: size, Weight: 700,
-				Color: ui.RGB(255, 255, 255)})
+			pt.RichText(fv.X+(fv.W-size*.62)/2, fv.Y+fv.H*.12, fv.W, ui.Span{Text: sceneLetter(o.Name, o.Host), Style: style.Of(style.FontSize(size), style.FontWeight(700),
+				style.TextColor(style.RGB(255, 255, 255)))})
 		}
 
 		// One light sweep across the finished icon.
 		if sh := s.sp[spShine].x; sh > 0 && sh < 1 {
 			sx := f(sceneLerp(float64(x)-40, float64(x+w)+40, sh))
 			band := (&ui.Path{}).MoveTo(sx, y).LineTo(sx+22, y).LineTo(sx-8, y+h).LineTo(sx-30, y+h).Close()
-			pt.FillPath(band, ui.RGBA(255, 255, 255, .35))
+			pt.FillPath(band, style.RGBA(255, 255, 255, .35))
 		}
 	})
 
 	// The verified badge, springing onto the corner, and its ring pulse.
 	if b := s.sp[spBadge].x; b > .01 && Clamp01(s.sp[spDrop].x) < .5 {
 		cx, cy := x+w-6, y+6
-		rim := ui.Hex("#ffffff")
+		rim := style.Hex("#ffffff")
 		if dk {
-			rim = ui.Hex("#1e2635")
+			rim = style.Hex("#1e2635")
 		}
 		k := f(b)
 		pt.FillPath((&ui.Path{}).Circle(cx, cy, 16.5*k), rim)
 		pt.FillPath((&ui.Path{}).Circle(cx, cy, 13.5*k), design.LogoMid)
 		chk := (&ui.Path{}).MoveTo(cx-6*k, cy+.5*k).LineTo(cx-1.8*k, cy+4.6*k).LineTo(cx+6.5*k, cy-4*k).Cap(ui.RoundCap).Join(ui.RoundJoin)
-		pt.StrokePath(chk, 3*k, ui.RGB(255, 255, 255))
+		pt.StrokePath(chk, 3*k, style.RGB(255, 255, 255))
 		if s.ring > 0 {
 			pt.StrokePath((&ui.Path{}).Circle(cx, cy, f(15+s.ring*22)*k), 2, sceneAlpha(design.LogoMid, (1-s.ring)*.6))
 		}

@@ -42,6 +42,11 @@ type member struct {
 
 type tabSet struct{}
 
+type dlNoticeUI struct{}
+
+func (a *App) syncDownloadNotice(*dlNotice) {}
+func (a *App) setDownloadNotice(*dlNotice)  {}
+
 func (a *App) newGroup() (*group, error) {
 	return nil, errors.New("site groups need the full MyPack runtime; rebuild the app with this version of MyPack")
 }

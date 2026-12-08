@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/appservice"
@@ -102,41 +103,50 @@ func (a *App) importLibraryFile(path string, replace bool) {
 		}
 		if len(res.Skipped) > 0 && !replace {
 			a.dlg.importSkip = importSkip{open: true, path: path, names: res.Skipped}
+			a.bump()
 		}
 	})
 }
 
 // importSkipSheet offers to replace apps that are already in the Library.
-func (a *App) importSkipSheet(c *ui.Context) {
+func (a *App) importSkipSheet() {
 	d := &a.dlg.importSkip
 	if !d.open {
 		return
 	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("dlg-impskip"), &d.open, 460, func() {
-		kit.SheetHeader(c, T("library.import.skip.title", "count", len(d.names)), nil)
-		ui.Column(c).Gap(10).Children(func() {
-			kit.SheetBody(c, T("library.import.skip.body"))
+	p := design.Of()
+	openSig := ui.NewSignal(true)
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		if !v && d.open {
+			d.open = false
+			a.bump()
+		}
+	})
+	kit.Sheet(openSig, 460, func() {
+		kit.SheetHeader(T("library.import.skip.title", "count", len(d.names)), nil)
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			kit.SheetBody(T("library.import.skip.body"))
 			names := d.names
 			more := ""
 			if len(names) > 6 {
 				more = T("library.import.skip.more", "count", len(names)-6)
 				names = names[:6]
 			}
-			ui.Text(c, strings.Join(names, ", ")+more).FontSize(design.FontBody).TextColor(p.Text).LineHeight(1.4)
+			ui.Text(strings.Join(names, ", ")+more).Style(s.FontSize(design.FontBody), s.TextColor(p.Text), s.LineHeight(1.4))
 		})
-		keep, replace := false, false
-		ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
-			keep = kit.Button(c.Key("keep"), T("library.import.keep"), kit.ButtonOpts{}).Clicked()
-			replace = kit.Button(c.Key("replace"), T("library.import.replace"), kit.ButtonOpts{Variant: kit.Primary}).Clicked()
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(6, 0, 0, 0)).Children(func() {
+			kit.Button(T("library.import.keep"), kit.ButtonOpts{}).Key("keep").OnClick(func() {
+				d.open = false
+				openSig.Set(false)
+				a.bump()
+			})
+			kit.Button(T("library.import.replace"), kit.ButtonOpts{Variant: kit.Primary}).Key("replace").OnClick(func() {
+				d.open = false
+				openSig.Set(false)
+				a.bump()
+				a.importLibraryFile(d.path, true)
+			})
 		})
-		if keep {
-			d.open = false
-		}
-		if replace {
-			d.open = false
-			a.importLibraryFile(d.path, true)
-		}
 	})
 }
 
@@ -188,7 +198,7 @@ func (a *App) syncNow(manual bool) {
 	}
 	a.sync.busy = true
 	a.sync.mu.Unlock()
-	a.win.Invalidate()
+	a.win.Update(func() { a.bump() })
 	res, err := a.svc.SyncLibrary(context.Background())
 	a.sync.mu.Lock()
 	a.sync.busy = false
@@ -202,42 +212,42 @@ func (a *App) syncNow(manual bool) {
 		}
 	}
 	a.sync.mu.Unlock()
-	a.win.Invalidate()
+	a.win.Update(func() { a.bump() })
 }
 
 // syncGroup is Settings' Sync pane.
-func (a *App) syncGroup(c *ui.Context) {
-	p := design.Of(c)
-	kit.Group(c, "", func() {
+func (a *App) syncGroup() {
+	p := design.Of()
+	kit.Group("", func() {
 		on := strings.TrimSpace(a.settings.SyncFolder) != ""
-		kit.SettingIconRow(c.Key("sync"), icons.Refresh, ui.Color{}, T("sync.library"), T("sync.library.desc"), func() {
+		kit.SettingIconRow(icons.Refresh, s.Color{}, T("sync.library"), T("sync.library.desc"), func() {
 			v := on
-			kit.Switch(c.Key("sw"), &v, T("sync.library"))
-			if v != on {
+			kit.Switch(&v, T("sync.library")).Key("sw").OnChange(func() {
 				if v {
 					a.settings.SyncFolder = appservice.DefaultSyncFolder()
 				} else {
 					a.settings.SyncFolder = ""
 				}
 				a.saveSettings()
+				a.bump()
 				if v {
 					go func() { time.Sleep(500 * time.Millisecond); a.syncNow(true) }()
 				}
-			}
+			})
 		})
 		if !on {
 			return
 		}
-		kit.SettingIconRow(c.Key("folder"), icons.Folder, ui.Color{}, T("sync.folder"), T("sync.folder.desc"), func() {
-			ui.Text(c, syncFolderLabel(a.settings.SyncFolder)).FontSize(design.FontSmall).TextColor(p.TextSecondary).SingleLine().MaxWidth(240)
-			if kit.Button(c.Key("ch"), T("common.choose"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+		kit.SettingIconRow(icons.Folder, s.Color{}, T("sync.folder"), T("sync.folder.desc"), func() {
+			ui.Text(syncFolderLabel(a.settings.SyncFolder)).Style(s.FontSize(design.FontSmall), s.TextColor(p.TextSecondary), s.SingleLine(true), s.MaxWidth(240))
+			kit.Button(T("common.choose"), kit.ButtonOpts{Size: design.ControlSM}).Key("ch").OnClick(func() {
 				go func() {
 					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.dialogParent(), Directory: true, CreateDirectories: true, DefaultPath: a.settings.SyncFolder})
 					if err == nil && len(paths) > 0 {
-						a.win.Update(func() { a.settings.SyncFolder = paths[0]; a.saveSettings(); go a.syncNow(true) })
+						a.win.Update(func() { a.settings.SyncFolder = paths[0]; a.saveSettings(); a.bump(); go a.syncNow(true) })
 					}
 				}()
-			}
+			})
 		})
 		a.sync.mu.Lock()
 		last, serr, busy := a.sync.last, a.sync.err, a.sync.busy
@@ -246,14 +256,14 @@ func (a *App) syncGroup(c *ui.Context) {
 		if last != nil && !last.At.IsZero() {
 			status = T("sync.last", "when", ago(last.At), "count", last.Apps)
 		}
-		kit.SettingIconRow(c.Key("status"), icons.Clock, ui.Color{}, T("sync.status"), status, func() {
-			if kit.Button(c.Key("now"), T("sync.now"), kit.ButtonOpts{Size: design.ControlSM, Loading: busy}).Clicked() {
+		kit.SettingIconRow(icons.Clock, s.Color{}, T("sync.status"), status, func() {
+			kit.Button(T("sync.now"), kit.ButtonOpts{Size: design.ControlSM, Loading: busy}).Key("now").OnClick(func() {
 				go a.syncNow(true)
-			}
+			})
 		})
 		if serr != "" {
-			ui.Column(c).Padding(0, 14, 12, 14).Children(func() {
-				kit.Note(c, icons.Warning, serr, kit.ToneWarning)
+			ui.Column().Style(s.Padding(0, 14, 12, 14)).Children(func() {
+				kit.Note(icons.Warning, serr, kit.ToneWarning)
 			})
 		}
 	})
@@ -262,17 +272,17 @@ func (a *App) syncGroup(c *ui.Context) {
 // transferGroup is Settings' Export & Import group: the File menu's
 // Export Library… and Import Apps…, a file to keep or carry over, with or
 // without Library sync.
-func (a *App) transferGroup(c *ui.Context) {
-	kit.Group(c, T("sync.file.title"), func() {
-		kit.SettingIconRow(c.Key("export"), icons.Download, ui.Color{}, T("sync.export"), T("sync.export.desc"), func() {
-			if kit.Button(c.Key("exp"), T("sync.export.button"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+func (a *App) transferGroup() {
+	kit.Group(T("sync.file.title"), func() {
+		kit.SettingIconRow(icons.Download, s.Color{}, T("sync.export"), T("sync.export.desc"), func() {
+			kit.Button(T("sync.export.button"), kit.ButtonOpts{Size: design.ControlSM}).Key("exp").OnClick(func() {
 				a.exportLibrary(nil, T("library.export.name"))
-			}
+			})
 		})
-		kit.SettingIconRow(c.Key("import"), icons.Import, ui.Color{}, T("sync.import"), T("sync.import.desc"), func() {
-			if kit.Button(c.Key("imp"), T("sync.import.button"), kit.ButtonOpts{Size: design.ControlSM}).Clicked() {
+		kit.SettingIconRow(icons.Import, s.Color{}, T("sync.import"), T("sync.import.desc"), func() {
+			kit.Button(T("sync.import.button"), kit.ButtonOpts{Size: design.ControlSM}).Key("imp").OnClick(func() {
 				a.importApps()
-			}
+			})
 		})
 	})
 }

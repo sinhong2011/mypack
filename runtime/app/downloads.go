@@ -108,14 +108,14 @@ func (a *App) queueDownloadNotice(d *mygo.Download) {
 	a.mu.Lock()
 	a.dlNotice = n
 	a.mu.Unlock()
-	a.invalidateWindows()
+	a.syncDownloadNotice(n)
 	id := n.id
 	time.AfterFunc(8*time.Second, func() {
 		a.mu.Lock()
 		if a.dlNotice != nil && a.dlNotice.id == id {
 			a.dlNotice = nil
 			a.mu.Unlock()
-			a.invalidateWindows()
+			a.syncDownloadNotice(nil)
 			return
 		}
 		a.mu.Unlock()
@@ -124,24 +124,16 @@ func (a *App) queueDownloadNotice(d *mygo.Download) {
 
 func (a *App) clearDownloadNotice(id int64) {
 	a.mu.Lock()
+	changed := false
 	if a.dlNotice != nil && (id == 0 || a.dlNotice.id == id) {
 		a.dlNotice = nil
+		changed = true
 	}
+	cur := a.dlNotice
 	a.mu.Unlock()
-	a.invalidateWindows()
-}
-
-func (a *App) invalidateWindows() {
-	mygo.RunOnMain(func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.main != nil {
-			a.main.Invalidate()
-		}
-		for w := range a.windows {
-			w.Invalidate()
-		}
-	})
+	if changed {
+		a.setDownloadNotice(cur)
+	}
 }
 
 func (a *App) revealDownloads() {

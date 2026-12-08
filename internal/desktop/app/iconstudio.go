@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -33,11 +34,18 @@ type iconStudio struct {
 
 	letters string
 	emoji   string
-	c1, c2  ui.Color // custom background colours
-	tintC   ui.Color
-	scale   float64
+	c1, c2  *ui.Signal[style.Color] // custom background colours
+	tintC   *ui.Signal[style.Color]
+	scale   *ui.Signal[float64]
+	rev     *ui.Signal[uint64]
 
 	cache map[string]*ui.Bitmap
+}
+
+func (s *iconStudio) bump() {
+	if s.rev != nil {
+		s.rev.Set(s.rev.Peek() + 1)
+	}
 }
 
 // Studio choices, in the order they are shown.
@@ -67,7 +75,16 @@ func studioIndex(list []string, v string) int {
 // projectID is "".
 func (a *App) openIconStudio(projectID string) {
 	s := &a.studio
-	*s = iconStudio{open: true, projectID: projectID, cache: map[string]*ui.Bitmap{}, scale: 64}
+	*s = iconStudio{
+		open:      true,
+		projectID: projectID,
+		cache:     map[string]*ui.Bitmap{},
+		c1:        ui.NewSignal(style.Color{}),
+		c2:        ui.NewSignal(style.Color{}),
+		tintC:     ui.NewSignal(style.RGB(255, 255, 255)),
+		scale:     ui.NewSignal(float64(64)),
+		rev:       ui.NewSignal(uint64(1)),
+	}
 	var st *config.IconStyle
 	if projectID == "" {
 		s.name = a.create.displayName()
@@ -89,6 +106,7 @@ func (a *App) openIconStudio(projectID string) {
 					a.win.Update(func() {
 						if a.studio.open && a.studio.projectID == id && !a.studio.baseNew {
 							a.studio.base = b
+							a.studio.bump()
 						}
 					})
 				}
@@ -114,22 +132,25 @@ func (a *App) openIconStudio(projectID string) {
 		s.emoji = "🚀"
 	}
 	if len(s.st.Colors) > 0 {
-		s.c1 = colorOf(s.st.Colors[0])
-		s.c2 = s.c1
+		c1 := colorOf(s.st.Colors[0])
+		c2 := c1
 		if len(s.st.Colors) > 1 {
-			s.c2 = colorOf(s.st.Colors[1])
+			c2 = colorOf(s.st.Colors[1])
 		}
+		s.c1.Set(c1)
+		s.c2.Set(c2)
 	} else {
 		top, bottom := kit.PlaceholderColors(s.name)
-		s.c1, s.c2 = top, bottom
+		s.c1.Set(top)
+		s.c2.Set(bottom)
 	}
-	s.tintC = ui.RGB(255, 255, 255)
 	if config.IsHexColor(s.st.TintColor) {
-		s.tintC = colorOf(s.st.TintColor)
+		s.tintC.Set(colorOf(s.st.TintColor))
 	}
 	if s.st.Scale != 0 {
-		s.scale = float64(s.st.Scale)
+		s.scale.Set(float64(s.st.Scale))
 	}
+	a.bump()
 }
 
 // initials is up to two letters of a name ("Google Mail" → "GM").
@@ -149,14 +170,14 @@ func initials(name string) string {
 	return strings.ToUpper(string(out))
 }
 
-func colorOf(hex string) ui.Color {
+func colorOf(hex string) style.Color {
 	if !config.IsHexColor(hex) {
-		return ui.RGB(142, 142, 147)
+		return style.RGB(142, 142, 147)
 	}
-	return ui.Hex(hex)
+	return style.Hex(hex)
 }
 
-func hexOfColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+func hexOfColor(c style.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
 // plainStyle reports whether st changes nothing (the icon as it is).
 func plainStyle(st config.IconStyle) bool {
@@ -215,312 +236,395 @@ func firstByte(b []byte) *byte {
 	return &b[0]
 }
 
-func (a *App) iconStudioSheet(c *ui.Context) {
-	a.e2eStudioHook()
-	s := &a.studio
-	if !s.open {
-		return
-	}
-	p := design.Of(c)
-	kit.Sheet(c.Key("dlg-studio"), &s.open, 760, func() {
-		kit.SheetHeader(c, T("studio.title"), func() {
-			kit.SymbolTile(c, icons.Wand, p.Accent, 26)
+func (a *App) iconStudioSheet() {
+	ui.Effect(func() {
+		a.rev.Get()
+		a.e2eStudioHook()
+	})
+	a.sheetFor(func() bool { return a.studio.open }, func(v bool) { a.studio.open = v }, 760, func() {
+		s := &a.studio
+		p := design.Of()
+		kit.SheetHeader(T("studio.title"), func() {
+			kit.SymbolTile(icons.Wand, p.Accent, 26)
 		})
-		ui.Row(c).Gap(24).AlignItems(ui.Start).Children(func() {
-			a.studioPreview(c)
-			ui.Scroll(c).Grow(1).MinWidth(0).MaxHeight(470).Children(func() {
-				ui.Column(c).Gap(18).Padding(0, 6, 4, 0).Children(func() {
-					a.studioGlyph(c)
-					a.studioBackground(c)
-					a.studioGlyphLook(c)
-					a.studioBadge(c)
+		ui.Row().Style(style.Gap(24), style.Align(style.Start)).Children(func() {
+			a.studioPreview()
+			ui.ScrollView().Style(style.Grow(1), style.MinWidth(0), style.MaxHeight(470)).Children(func() {
+				ui.Column().Style(style.Gap(18), style.Padding(0, 6, 4, 0)).Children(func() {
+					a.studioGlyph()
+					a.studioBackground()
+					a.studioGlyphLook()
+					a.studioBadge()
 				})
 			})
 		})
-		ok, dismissed := kit.SheetFooter(c, T("common.cancel"), T("studio.apply"), kit.Primary, false, false)
-		if dismissed {
+		kit.SheetFooter(T("common.cancel"), T("studio.apply"), kit.Primary, false, false, func() {
 			s.open = false
-		}
-		if ok {
+			a.bump()
+		}, func() {
 			a.applyIconStudio()
-		}
+		})
 	})
 }
 
 // studioPreview is the big live icon, how it looks small on light and dark,
 // and Surprise Me / Reset.
-func (a *App) studioPreview(c *ui.Context) {
+func (a *App) studioPreview() {
 	s := &a.studio
-	p := design.Of(c)
-	bm := s.render(s.st, 512)
-	ui.Column(c).Width(220).Shrink(0).Gap(14).AlignItems(ui.Center).Children(func() {
-		stage := ui.Box(c).Size(220, 220).Center().Radius(design.RadiusCard+4).Background(p.Group).Border(0.5, p.GroupBorder)
-		stage.Children(func() {
-			iconImage(c, bm, 188).Label(T("studio.preview"))
-		})
-		ui.Row(c).Gap(8).AccessHidden(true).Children(func() {
-			for i, bg := range []ui.Color{ui.RGB(246, 246, 248), ui.RGB(30, 30, 34)} {
-				ui.Row(c.Key(fmt.Sprint("chip", i))).Width(106).Height(54).Center().Gap(10).Radius(12).Background(bg).
-					Border(0.5, p.GroupBorder).Children(func() {
-					iconImage(c, bm, 36)
-					iconImage(c, bm, 18)
-				})
+	p := design.Of()
+	ui.Column().Style(style.Width(220), style.NoShrink(true), style.Gap(14), style.Align(style.Center)).Children(func() {
+		ui.Dynamic(func() {
+			if s.rev != nil {
+				s.rev.Get()
 			}
+			bm := s.render(s.st, 512)
+			stage := ui.Box().Style(style.Width(220), style.Height(220), style.Align(style.Center), style.Justify(style.Center), style.Radius(design.RadiusCard+4), style.Background(p.Group), style.BorderWidth(0.5), style.BorderColor(p.GroupBorder))
+			stage.Children(func() {
+				iconImage(bm, 188).Label(T("studio.preview"))
+			})
+			ui.Row().Style(style.Gap(8)).AccessHidden(true).Children(func() {
+				for i, bg := range []style.Color{style.RGB(246, 246, 248), style.RGB(30, 30, 34)} {
+					ui.Row().Key(fmt.Sprint("chip", i)).Style(style.Width(106), style.Height(54), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), style.Radius(12), style.Background(bg), style.BorderWidth(0.5), style.BorderColor(p.GroupBorder)).Children(func() {
+						iconImage(bm, 36)
+						iconImage(bm, 18)
+					})
+				}
+			})
 		})
-		ui.Row(c).Gap(6).Children(func() {
-			if kit.Button(c.Key("shuffle"), T("studio.surprise"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Sparkles}).Clicked() {
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			kit.Button(T("studio.surprise"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Sparkles}).Key("shuffle").OnClick(func() {
 				a.studioSurprise()
-			}
-			if kit.Button(c.Key("reset"), T("studio.reset"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Undo}).Clicked() {
+			})
+			kit.Button(T("studio.reset"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Undo}).Key("reset").OnClick(func() {
 				s.st = config.IconStyle{Background: config.BackgroundNone}
-				s.scale = 64
-			}
+				if s.scale != nil {
+					s.scale.Set(64)
+				}
+				s.bump()
+			})
 		})
 	})
 }
 
 // iconImage shows a rendered icon clipped to the app-icon shape, as the
 // Dock masks it (styled icons sit inside that shape already).
-func iconImage(c *ui.Context, bm *ui.Bitmap, size float32) ui.Element {
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(design.AppIconRadius(size)).Clip()
-	box.Children(func() { ui.Image(c, bm).Size(size, size) })
+func iconImage(bm *ui.Bitmap, size float32) ui.Element {
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(design.AppIconRadius(size)), style.Overflow(style.Clip))
+	box.Children(func() { ui.Image(bm).Style(style.Width(size), style.Height(size)) })
 	return box
 }
 
-func studioLabel(c *ui.Context, s string) {
-	p := design.Of(c)
-	ui.Text(c, s).FontSize(design.FontSmall).FontWeight(design.WeightSemibold).TextColor(p.TextSecondary).Role(ui.RoleHeading)
+func studioLabel(s string) {
+	p := design.Of()
+	ui.Text(s).Style(style.FontSize(design.FontSmall), style.FontWeight(style.Weight(design.WeightSemibold)), style.TextColor(p.TextSecondary)).Role(ui.RoleHeading)
 }
 
 // studioGlyph: the image, letters or an emoji.
-func (a *App) studioGlyph(c *ui.Context) {
+func (a *App) studioGlyph() {
 	s := &a.studio
-	p := design.Of(c)
-	ui.Column(c.Key("glyph")).Gap(10).Children(func() {
-		studioLabel(c, T("studio.symbol"))
+	p := design.Of()
+	ui.Column().Key("glyph").Style(style.Gap(10)).Children(func() {
+		studioLabel(T("studio.symbol"))
 		labels := []string{T("studio.symbol.image"), T("studio.symbol.letters")}
 		if mpicons.EmojiAvailable() {
 			labels = append(labels, T("studio.symbol.emoji"))
 		}
-		gi := min(studioIndex(studioGlyphs, s.st.Glyph), len(labels)-1)
-		kit.Segmented(c.Key("seg"), &gi, labels, false)
-		s.st.Glyph = studioGlyphs[gi]
-		switch s.st.Glyph {
-		case config.GlyphText:
-			ui.Row(c.Key("letters")).Gap(10).AlignItems(ui.Center).Children(func() {
-				kit.TextField(c.Key("tf"), &s.letters, T("studio.letters"), kit.FieldOpts{Placeholder: initials(s.name)}).Width(96)
-				if r := []rune(s.letters); len(r) > config.MaxIconText {
-					s.letters = string(r[:config.MaxIconText])
-				}
-				fi := studioIndex(studioFonts, s.st.Font)
-				kit.Segmented(c.Key("font"), &fi, []string{T("studio.font.bold"), T("studio.font.regular"), T("studio.font.mono"), T("studio.font.rounded")}, true)
-				s.st.Font = studioFonts[fi]
-				if fi == 0 {
-					s.st.Font = ""
-				}
-			})
-			s.st.Text = strings.TrimSpace(s.letters)
-			if s.st.Text == "" {
-				s.st.Text = initials(s.name)
+		glyphSig := ui.NewSignal(s.st.Glyph)
+		ui.Effect(func() {
+			if s.rev != nil {
+				s.rev.Get()
 			}
-		case config.GlyphEmoji:
-			ui.Grid(c.Key("emoji")).ColumnTracks(repeatFr(12)...).Gap(2).Children(func() {
-				for _, e := range studioEmoji {
-					sel := e == s.emoji
-					b := ui.ButtonBase(c.Key(e)).Label(e).Height(34).Center().Radius(8).Cursor(ui.CursorPointer).FontSize(20)
-					if sel {
-						b.Background(p.AccentSoft).Border(1, p.Accent)
-					} else if b.Hovered() {
-						b.Background(p.Hover)
-					}
-					b.Children(func() { ui.Text(c, e).FontSize(20) })
-					if b.Clicked() {
-						s.emoji = e
-					}
+			if glyphSig.Peek() != s.st.Glyph {
+				glyphSig.Set(s.st.Glyph)
+			}
+		})
+		gi := min(studioIndex(studioGlyphs, s.st.Glyph), len(labels)-1)
+		kit.Segmented(&gi, labels, false).Key("seg").OnChange(func() {
+			s.st.Glyph = studioGlyphs[gi]
+			switch s.st.Glyph {
+			case config.GlyphText:
+				s.st.Text = strings.TrimSpace(s.letters)
+				if s.st.Text == "" {
+					s.st.Text = initials(s.name)
 				}
-			})
-			ui.Row(c.Key("etype")).Gap(10).AlignItems(ui.Center).Children(func() {
-				kit.TextField(c.Key("tf"), &s.emoji, T("studio.emoji.type"), kit.FieldOpts{Placeholder: "🚀"}).Width(96)
-				if !mpicons.HasEmoji(s.emoji) && strings.TrimSpace(s.emoji) != "" {
-					ui.Text(c, T("studio.emoji.missing")).FontSize(design.FontSmall).TextColor(p.TextTertiary)
-				}
-			})
-			s.st.Text = strings.TrimSpace(s.emoji)
-		default:
-			s.st.Text, s.st.Font = "", ""
-			ui.Row(c.Key("img")).Gap(10).AlignItems(ui.Center).Children(func() {
-				if kit.Button(c.Key("choose"), T("create.icon.choose"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Photo}).Clicked() {
-					a.chooseIcon(func(b []byte) {
-						if n, err := mpicons.Normalize(b); err == nil {
-							b = n
+			case config.GlyphEmoji:
+				s.st.Text = strings.TrimSpace(s.emoji)
+			default:
+				s.st.Text, s.st.Font = "", ""
+			}
+			glyphSig.Set(s.st.Glyph)
+			s.bump()
+		})
+		ui.Dynamic(func() {
+			switch glyphSig.Get() {
+			case config.GlyphText:
+				ui.Row().Key("letters").Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					kit.TextField(&s.letters, T("studio.letters"), kit.FieldOpts{Placeholder: initials(s.name)}).Key("tf").Style(style.Width(96)).OnChange(func() {
+						if r := []rune(s.letters); len(r) > config.MaxIconText {
+							s.letters = string(r[:config.MaxIconText])
 						}
-						s.base, s.baseNew = b, true
+						s.st.Text = strings.TrimSpace(s.letters)
+						if s.st.Text == "" {
+							s.st.Text = initials(s.name)
+						}
+						s.bump()
 					})
-				}
-				ui.Text(c, T("studio.image.hint")).FontSize(design.FontSmall).TextColor(p.TextTertiary).Grow(1).MinWidth(0)
-			})
-		}
+					fi := studioIndex(studioFonts, s.st.Font)
+					kit.Segmented(&fi, []string{T("studio.font.bold"), T("studio.font.regular"), T("studio.font.mono"), T("studio.font.rounded")}, true).Key("font").OnChange(func() {
+						s.st.Font = studioFonts[fi]
+						if fi == 0 {
+							s.st.Font = ""
+						}
+						s.bump()
+					})
+				})
+			case config.GlyphEmoji:
+				ui.Box().Key("emoji").Style(style.Columns(style.Repeat(12, style.Fr(1))), style.Gap(2)).Children(func() {
+					for _, e := range studioEmoji {
+						e := e
+						b := ui.ButtonBase().Key(e).Label(e).Style(
+							style.Height(34), style.Align(style.Center), style.Justify(style.Center), style.Radius(8), style.Cursor(style.CursorPointer), style.FontSize(20),
+							style.Hover(style.Background(p.Hover)),
+							style.Dynamic(func() style.Attr {
+								if s.rev != nil {
+									s.rev.Get()
+								}
+								if e == s.emoji {
+									return style.Of(style.Background(p.AccentSoft), style.BorderWidth(1), style.BorderColor(p.Accent))
+								}
+								return style.Attr{}
+							}),
+						)
+						b.Children(func() { ui.Text(e).Style(style.FontSize(20)) })
+						b.OnClick(func() {
+							s.emoji = e
+							s.st.Text = strings.TrimSpace(s.emoji)
+							s.bump()
+						})
+					}
+				})
+				ui.Row().Key("etype").Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					kit.TextField(&s.emoji, T("studio.emoji.type"), kit.FieldOpts{Placeholder: "🚀"}).Key("tf").Style(style.Width(96)).OnChange(func() {
+						s.st.Text = strings.TrimSpace(s.emoji)
+						s.bump()
+					})
+					ui.Show(func() bool {
+						if s.rev != nil {
+							s.rev.Get()
+						}
+						return !mpicons.HasEmoji(s.emoji) && strings.TrimSpace(s.emoji) != ""
+					}, func() {
+						ui.Text(T("studio.emoji.missing")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextTertiary))
+					})
+				})
+			default:
+				ui.Row().Key("img").Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					kit.Button(T("create.icon.choose"), kit.ButtonOpts{Size: design.ControlSM, Icon: icons.Photo}).Key("choose").OnClick(func() {
+						a.chooseIcon(func(b []byte) {
+							if n, err := mpicons.Normalize(b); err == nil {
+								b = n
+							}
+							s.base, s.baseNew = b, true
+							s.bump()
+						})
+					})
+					ui.Text(T("studio.image.hint")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextTertiary), style.Grow(1), style.MinWidth(0))
+				})
+			}
+		})
 	})
 }
 
-func repeatFr(n int) []ui.Track {
-	out := make([]ui.Track, n)
-	for i := range out {
-		out[i] = ui.Fr(1)
-	}
-	return out
-}
-
 // studioBackground: Original, Auto, Solid, Gradient or Glass, and colours.
-func (a *App) studioBackground(c *ui.Context) {
+func (a *App) studioBackground() {
 	s := &a.studio
-	p := design.Of(c)
-	ui.Column(c.Key("bg")).Gap(10).Children(func() {
-		studioLabel(c, T("studio.background"))
-		cur := s.st.Background
-		if cur == "" {
-			cur = config.BackgroundAuto
-		}
-		names := []string{T("studio.bg.original"), T("studio.bg.auto"), T("studio.bg.solid"), T("studio.bg.gradient"), T("studio.bg.glass")}
-		ui.Row(c.Key("tiles")).Gap(8).Children(func() {
-			for i, bg := range studioBackgrounds {
-				st := s.st
-				st.Background = bg
-				if bg == config.BackgroundAuto {
-					st.Colors = nil
-				} else if bg != config.BackgroundNone && len(st.Colors) == 0 {
-					st.Colors = []string{hexOfColor(s.c1), hexOfColor(s.c2)}
-				}
-				thumb := s.render(st, 112)
-				if kit.ChoiceTileSmall(c.Key(bg), names[i], "", cur == bg, 72, 1, func() {
-					ui.Box(c).Fill().Center().Background(p.Group).Children(func() {
-						iconImage(c, thumb, 58)
+	p := design.Of()
+	ui.Column().Key("bg").Style(style.Gap(10)).Children(func() {
+		studioLabel(T("studio.background"))
+		ui.Dynamic(func() {
+			if s.rev != nil {
+				s.rev.Get()
+			}
+			cur := s.st.Background
+			if cur == "" {
+				cur = config.BackgroundAuto
+			}
+			names := []string{T("studio.bg.original"), T("studio.bg.auto"), T("studio.bg.solid"), T("studio.bg.gradient"), T("studio.bg.glass")}
+			ui.Row().Key("tiles").Style(style.Gap(8)).Children(func() {
+				for i, bg := range studioBackgrounds {
+					bg := bg
+					st := s.st
+					st.Background = bg
+					if bg == config.BackgroundAuto {
+						st.Colors = nil
+					} else if bg != config.BackgroundNone && len(st.Colors) == 0 {
+						st.Colors = []string{hexOfColor(s.c1.Peek()), hexOfColor(s.c2.Peek())}
+					}
+					thumb := s.render(st, 112)
+					colors := st.Colors
+					kit.ChoiceTileSmall(names[i], "", cur == bg, 72, 1, func() {
+						ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Background(p.Group)).Children(func() {
+							iconImage(thumb, 58)
+						})
+					}).Key(bg).OnClick(func() {
+						s.st.Background, s.st.Colors = bg, colors
+						if bg == config.BackgroundSolid && len(s.st.Colors) > 1 {
+							s.st.Colors = s.st.Colors[:1]
+						}
+						s.bump()
 					})
-				}) {
-					s.st.Background, s.st.Colors = bg, st.Colors
-					if bg == config.BackgroundSolid && len(s.st.Colors) > 1 {
-						s.st.Colors = s.st.Colors[:1]
+				}
+			})
+			if cur == config.BackgroundNone {
+				return
+			}
+			// Colours: Auto, the ready-made gradients, and custom wells.
+			ui.Row().Key("swatches").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				autoAttrs := []style.Attr{style.Width(24), style.Height(24), style.Radius(12), style.Cursor(style.CursorPointer), style.BorderWidth(1.5), style.BorderColor(p.BorderStrong), style.Align(style.Center), style.Justify(style.Center)}
+				if len(s.st.Colors) == 0 {
+					autoAttrs = append(autoAttrs, style.BorderWidth(2), style.BorderColor(p.Accent))
+				}
+				auto := ui.ButtonBase().Key("auto").Label(T("studio.colors.auto")).Style(autoAttrs...)
+				auto.Children(func() { kit.Glyph(icons.Wand, 12, p.TextSecondary) })
+				auto.Tooltip(T("studio.colors.auto"))
+				auto.OnClick(func() {
+					s.st.Colors = nil // keep the shape, take the colours from the image
+					s.bump()
+				})
+				for i, g := range mpicons.SuggestedColors() {
+					g := g
+					swAttrs := []style.Attr{
+						style.Width(24), style.Height(24), style.Radius(12), style.Cursor(style.CursorPointer),
+						ui.GradientFill(ui.LinearGradient{From: colorOf(g[0]), To: colorOf(g[1]), Angle: 180}),
 					}
-				}
-			}
-		})
-		if cur == config.BackgroundNone {
-			return
-		}
-		// Colours: Auto, the ready-made gradients, and custom wells.
-		ui.Row(c.Key("swatches")).Gap(6).AlignItems(ui.Center).Children(func() {
-			auto := ui.ButtonBase(c.Key("auto")).Label(T("studio.colors.auto")).Size(24, 24).Radius(12).Cursor(ui.CursorPointer).
-				Border(1.5, p.BorderStrong).Center()
-			auto.Children(func() { kit.Glyph(c, icons.Wand, 12, p.TextSecondary) })
-			auto.Tooltip(T("studio.colors.auto"))
-			if len(s.st.Colors) == 0 {
-				auto.Border(2, p.Accent)
-			}
-			if auto.Clicked() {
-				s.st.Colors = nil // keep the shape, take the colours from the image
-			}
-			for i, g := range mpicons.SuggestedColors() {
-				g := g
-				sw := ui.ButtonBase(c.Key(fmt.Sprint("sw", i))).Label(g[0]).Size(24, 24).Radius(12).Cursor(ui.CursorPointer).
-					Gradient(colorOf(g[0]), colorOf(g[1]), 180)
-				if len(s.st.Colors) > 0 && s.st.Colors[0] == g[0] {
-					sw.Border(2, p.Accent)
-				} else if sw.Hovered() {
-					sw.Border(2, p.BorderStrong)
-				}
-				if sw.Clicked() {
-					s.c1, s.c2 = colorOf(g[0]), colorOf(g[1])
-					s.st.Colors = []string{g[0], g[1]}
-					if s.st.Background == config.BackgroundSolid {
-						s.st.Colors = []string{g[1]}
+					if len(s.st.Colors) > 0 && s.st.Colors[0] == g[0] {
+						swAttrs = append(swAttrs, style.BorderWidth(2), style.BorderColor(p.Accent))
+					} else {
+						swAttrs = append(swAttrs, style.Hover(style.Of(style.BorderWidth(2), style.BorderColor(p.BorderStrong))))
 					}
-					if s.st.Background == "" || s.st.Background == config.BackgroundAuto {
-						s.st.Background = config.BackgroundGradient
-					}
+					sw := ui.ButtonBase().Key(fmt.Sprint("sw", i)).Label(g[0]).Style(swAttrs...)
+					sw.OnClick(func() {
+						s.c1.Set(colorOf(g[0]))
+						s.c2.Set(colorOf(g[1]))
+						s.st.Colors = []string{g[0], g[1]}
+						if s.st.Background == config.BackgroundSolid {
+							s.st.Colors = []string{g[1]}
+						}
+						if s.st.Background == "" || s.st.Background == config.BackgroundAuto {
+							s.st.Background = config.BackgroundGradient
+						}
+						s.bump()
+					})
 				}
-			}
-		})
-		ui.Row(c.Key("wells")).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, T("studio.colors.custom")).FontSize(design.FontSmall).TextColor(p.TextSecondary)
-			w1 := ui.ColorWell(c.Key("w1"), &s.c1).Label(T("studio.colors.top"))
-			changed := w1.Changed()
-			if s.st.Background != config.BackgroundSolid {
-				if ui.ColorWell(c.Key("w2"), &s.c2).Label(T("studio.colors.bottom")).Changed() {
-					changed = true
-				}
-			}
-			if changed {
-				s.st.Colors = []string{hexOfColor(s.c1), hexOfColor(s.c2)}
+			})
+			applyCustomColors := func() {
+				s.st.Colors = []string{hexOfColor(s.c1.Peek()), hexOfColor(s.c2.Peek())}
 				if s.st.Background == config.BackgroundSolid {
 					s.st.Colors = s.st.Colors[:1]
 				}
 				if s.st.Background == "" || s.st.Background == config.BackgroundAuto {
 					s.st.Background = config.BackgroundGradient
 				}
+				s.bump()
 			}
+			ui.Row().Key("wells").Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(T("studio.colors.custom")).Style(style.FontSize(design.FontSmall), style.TextColor(p.TextSecondary))
+				ui.ColorWell(s.c1).Key("w1").Label(T("studio.colors.top")).OnChange(applyCustomColors)
+				if s.st.Background != config.BackgroundSolid {
+					ui.ColorWell(s.c2).Key("w2").Label(T("studio.colors.bottom")).OnChange(applyCustomColors)
+				}
+			})
 		})
 	})
 }
 
 // studioGlyphLook: the glyph's size and colour.
-func (a *App) studioGlyphLook(c *ui.Context) {
+func (a *App) studioGlyphLook() {
 	s := &a.studio
-	p := design.Of(c)
-	ui.Column(c.Key("look")).Gap(10).Children(func() {
+	p := design.Of()
+	ui.Column().Key("look").Style(style.Gap(10)).Children(func() {
 		// The image as it is has no size to change.
-		if s.st.Background == config.BackgroundNone && s.st.Glyph == config.GlyphImage {
-			s.st.Scale = 0
-		} else {
-			studioLabel(c, T("studio.size"))
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Slider(c.Key("scale"), &s.scale, 20, 100).Width(260).Label(T("studio.size"))
-				ui.Text(c, fmt.Sprintf("%d%%", int(s.scale+0.5))).FontSize(design.FontSmall).FontFeatures("tnum").TextColor(p.TextSecondary)
+		ui.Show(func() bool {
+			if s.rev != nil {
+				s.rev.Get()
+			}
+			return !(s.st.Background == config.BackgroundNone && s.st.Glyph == config.GlyphImage)
+		}, func() {
+			studioLabel(T("studio.size"))
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Slider(s.scale, 20, 100).Key("scale").Style(style.Width(260)).Label(T("studio.size")).OnChange(func() {
+					s.st.Scale = int(s.scale.Peek() + 0.5)
+					if s.st.Scale == 64 {
+						s.st.Scale = 0
+					}
+					s.bump()
+				})
+				ui.Text(func() string { return fmt.Sprintf("%d%%", int(s.scale.Get()+0.5)) }).Style(style.FontSize(design.FontSmall), style.FontFeatures("tnum"), style.TextColor(p.TextSecondary))
 			})
-			s.st.Scale = int(s.scale + 0.5)
-			if s.st.Scale == 64 {
-				s.st.Scale = 0
-			}
-		}
-		studioLabel(c, T("studio.tint"))
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		})
+		studioLabel(T("studio.tint"))
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			ti := studioIndex(studioTints, s.st.Tint)
-			kit.Segmented(c.Key("tint"), &ti, []string{T("studio.tint.original"), T("studio.tint.white"), T("studio.tint.black"), T("studio.tint.custom")}, true)
-			s.st.Tint = studioTints[ti]
-			if s.st.Tint == config.TintColor {
-				ui.ColorWell(c.Key("tw"), &s.tintC).Label(T("studio.tint.custom"))
-				s.st.TintColor = hexOfColor(s.tintC)
-			}
+			kit.Segmented(&ti, []string{T("studio.tint.original"), T("studio.tint.white"), T("studio.tint.black"), T("studio.tint.custom")}, true).Key("tint").OnChange(func() {
+				s.st.Tint = studioTints[ti]
+				if s.st.Tint == config.TintColor {
+					s.st.TintColor = hexOfColor(s.tintC.Peek())
+				}
+				s.bump()
+			})
+			ui.Show(func() bool {
+				if s.rev != nil {
+					s.rev.Get()
+				}
+				return s.st.Tint == config.TintColor
+			}, func() {
+				ui.ColorWell(s.tintC).Key("tw").Label(T("studio.tint.custom")).OnChange(func() {
+					s.st.TintColor = hexOfColor(s.tintC.Peek())
+					s.bump()
+				})
+			})
 		})
 	})
 }
 
 // studioBadge: a short label on a ribbon.
-func (a *App) studioBadge(c *ui.Context) {
+func (a *App) studioBadge() {
 	s := &a.studio
-	p := design.Of(c)
-	ui.Column(c.Key("badge")).Gap(10).Children(func() {
-		studioLabel(c, T("studio.badge"))
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.TextField(c.Key("tf"), &s.st.Badge, T("studio.badge"), kit.FieldOpts{Placeholder: T("studio.badge.placeholder")}).Width(150)
-			if r := []rune(s.st.Badge); len(r) > config.MaxIconBadge {
-				s.st.Badge = string(r[:config.MaxIconBadge])
-			}
+	p := design.Of()
+	ui.Column().Key("badge").Style(style.Gap(10)).Children(func() {
+		studioLabel(T("studio.badge"))
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			kit.TextField(&s.st.Badge, T("studio.badge"), kit.FieldOpts{Placeholder: T("studio.badge.placeholder")}).Key("tf").Style(style.Width(150)).OnChange(func() {
+				if r := []rune(s.st.Badge); len(r) > config.MaxIconBadge {
+					s.st.Badge = string(r[:config.MaxIconBadge])
+				}
+				s.bump()
+			})
 			for _, h := range studioBadgeColors {
 				h := h
-				cur := s.st.BadgeColor
-				if cur == "" {
-					cur = mpicons.DefaultBadgeColor
-				}
-				sw := ui.ButtonBase(c.Key(h)).Label(h).Size(20, 20).Radius(10).Background(colorOf(h)).Cursor(ui.CursorPointer)
-				if cur == h {
-					sw.Border(2, p.Accent)
-				}
-				if sw.Clicked() {
+				sw := ui.ButtonBase().Key(h).Label(h).Style(
+					style.Width(20), style.Height(20), style.Radius(10), style.Background(colorOf(h)), style.Cursor(style.CursorPointer),
+					style.Dynamic(func() style.Attr {
+						if s.rev != nil {
+							s.rev.Get()
+						}
+						cur := s.st.BadgeColor
+						if cur == "" {
+							cur = mpicons.DefaultBadgeColor
+						}
+						if cur == h {
+							return style.Of(style.BorderWidth(2), style.BorderColor(p.Accent))
+						}
+						return style.Attr{}
+					}),
+				)
+				sw.OnClick(func() {
 					s.st.BadgeColor = h
 					if h == mpicons.DefaultBadgeColor {
 						s.st.BadgeColor = ""
 					}
-				}
+					s.bump()
+				})
 			}
 		})
 	})
@@ -530,7 +634,8 @@ func (a *App) studioBadge(c *ui.Context) {
 func (a *App) studioSurprise() {
 	s := &a.studio
 	g := mpicons.SuggestedColors()[rand.IntN(len(mpicons.SuggestedColors()))]
-	s.c1, s.c2 = colorOf(g[0]), colorOf(g[1])
+	s.c1.Set(colorOf(g[0]))
+	s.c2.Set(colorOf(g[1]))
 	bgs := []string{config.BackgroundGradient, config.BackgroundGlass, config.BackgroundGlass, config.BackgroundSolid}
 	st := config.IconStyle{Background: bgs[rand.IntN(len(bgs))], Colors: []string{g[0], g[1]}, Badge: s.st.Badge, BadgeColor: s.st.BadgeColor}
 	if st.Background == config.BackgroundSolid {
@@ -550,13 +655,15 @@ func (a *App) studioSurprise() {
 		st.Tint = config.TintWhite
 	}
 	s.st = st
-	s.scale = 64
+	s.scale.Set(64)
+	s.bump()
 }
 
 // applyIconStudio saves the style (and a newly chosen image).
 func (a *App) applyIconStudio() {
 	s := &a.studio
 	s.open = false
+	a.bump()
 	st := s.finalStyle()
 	if s.projectID == "" {
 		a.create.iconStyle = st

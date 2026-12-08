@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -20,14 +21,17 @@ import (
 	"mypack.dev/mypack/pkg/config"
 )
 
+var (
+	menuDivider = style.LightDark(design.Light.Divider, design.Dark.Divider)
+	menuHover   = style.LightDark(design.Light.Hover, design.Dark.Hover)
+)
+
 // installMenu (re)builds the application menu in the current language.
 func (a *App) installMenu() {
 	on := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
 			fn()
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+			a.bump()
 		}
 	}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
@@ -222,7 +226,7 @@ func (a *App) syncTray() {
 		a.tray.SetMenu(a.trayMenu(active))
 	}
 	if a.flyout != nil {
-		a.flyout.Invalidate()
+		a.bump()
 	}
 }
 
@@ -258,109 +262,130 @@ func (a *App) closeFlyoutAnd(fn func()) {
 	}
 	a.showWindow()
 	fn()
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.bump()
 }
 
 // flyoutView is the menu bar popover, laid out as a native menu: a title
 // line with the status, the address field, builds in progress as rows with
 // a bar, recent apps as rows, and a footer. Quit sits in the footer's menu.
-func (a *App) flyoutView(c *ui.Context) {
-	design.Apply(c)
-	p := design.Of(c)
-	c.Root().Background(ui.Transparent)
-	box := ui.Column(c).Width(flyoutWidth).Padding(12, 6, 6, 6).Background(p.Overlay)
-	if !c.Vibrancy() {
-		box.Radius(14).Border(0.5, p.BorderStrong)
-	}
-	active := a.activeJobs()
+func (a *App) flyoutView() {
+	a.ensureSignals()
+	c := ui.Current()
+	design.Apply()
+	c.Root().Style(style.Background(style.Transparent))
+	vib := c.Vibrancy()
+	box := ui.Column().Style(
+		style.Width(flyoutWidth), style.Padding(12, 6, 6, 6), style.Background(palOverlay),
+		style.Dynamic(func() style.Attr {
+			if !vib.Get() {
+				return style.Of(style.Radius(14), style.BorderWidth(0.5), style.BorderColor(palBorderStrong))
+			}
+			return style.Attr{}
+		}),
+	)
 	box.Children(func() {
 		// Title line: the app's name, its status, Settings.
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4, 8, 10).Children(func() {
-			kit.BrandMark(c, 18)
-			kit.Headline(c, "MyPack").Grow(1).MinWidth(0)
-			if len(active) > 0 {
-				kit.StatusDot(c, T("tray.building", "count", len(active)), kit.ToneAccent)
-			} else {
-				kit.StatusDot(c, T("tray.ready"), kit.ToneSuccess)
-			}
-			if kit.IconButton(c.Key("settings"), icons.Settings, T("menu.settings")).Clicked() {
-				a.closeFlyoutAnd(func() { a.openSettings("") })
-			}
-		})
-		ui.Column(c).Padding(0, 6, 4, 6).Children(func() {
-			r := kit.URLField(c.Key("url"), &a.flyoutURL, kit.URLFieldOpts{
-				Placeholder: T("flyout.placeholder"), Label: T("create.url.label"), Height: 36, AutoFocus: true, Compact: true,
-				Paste: T("create.paste"), Action: T("flyout.make"), ActionOff: strings.TrimSpace(a.flyoutURL) == "",
-			})
-			if r.Paste {
-				a.flyoutURL = strings.TrimSpace(c.ReadClipboard())
-			}
-			if (r.Action || r.Submitted) && strings.TrimSpace(a.flyoutURL) != "" {
-				u := a.flyoutURL
-				a.flyoutURL = ""
-				a.closeFlyoutAnd(func() {
-					a.create.reset(a.host)
-					a.create.setInput(u)
-					a.nav(secCreate)
-				})
-			}
-		})
-		if len(active) > 0 {
-			flyoutSection(c, T("tray.activity"))
-			for _, j := range active {
-				j := j
-				var png []byte
-				if pr := a.project(j.ProjectID); pr != nil {
-					png = pr.IconPNG
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(0, 4, 8, 10)).Children(func() {
+			kit.BrandMark(18)
+			kit.Headline("MyPack").Style(style.Grow(1), style.MinWidth(0))
+			ui.Dynamic(func() {
+				a.rev.Get()
+				if n := len(a.activeJobs()); n > 0 {
+					kit.StatusDot(T("tray.building", "count", n), kit.ToneAccent)
+				} else {
+					kit.StatusDot(T("tray.ready"), kit.ToneSuccess)
 				}
-				// A bar only while it runs: a queued build, or one that
-				// waits for approval, has its words and nothing to fill.
-				f := -2.0
-				if j.Status == domain.JobRunning {
-					var definite bool
-					if f, definite = overallProgress(j, jobBuildsProject(j)); !definite {
-						f = -1
+			})
+			kit.IconButton(icons.Settings, T("menu.settings")).Key("settings").OnClick(func() {
+				a.closeFlyoutAnd(func() { a.openSettings("") })
+			})
+		})
+		pasteRev := ui.NewSignal(0)
+		ui.Column().Style(style.Padding(0, 6, 4, 6)).Children(func() {
+			ui.Dynamic(func() {
+				pasteRev.Get()
+				submit := func() {
+					if u := strings.TrimSpace(a.flyoutURL); u != "" {
+						a.flyoutURL = ""
+						pasteRev.Set(pasteRev.Peek() + 1)
+						a.closeFlyoutAnd(func() {
+							a.create.reset(a.host)
+							a.create.setInput(u)
+							a.nav(secCreate)
+						})
 					}
 				}
-				if flyoutRow(c.Key(j.ID), png, j.Snapshot.App.Name, stageLabel(j), f) {
-					a.closeFlyoutAnd(func() { a.openProject(j.ProjectID, 0) })
+				kit.URLField(&a.flyoutURL, kit.URLFieldOpts{
+					Placeholder: T("flyout.placeholder"), Label: T("create.url.label"), Height: 36, AutoFocus: true, Compact: true,
+					Paste: T("create.paste"), Action: T("flyout.make"),
+					OnPasteBtn: func() {
+						a.flyoutURL = strings.TrimSpace(c.Clipboard().Text())
+						pasteRev.Set(pasteRev.Peek() + 1)
+					},
+					OnAction: submit,
+					OnSubmit: submit,
+				}).Key("url")
+			})
+		})
+		ui.Dynamic(func() {
+			a.rev.Get()
+			active := a.activeJobs()
+			if len(active) > 0 {
+				flyoutSection(T("tray.activity"))
+				for _, j := range active {
+					j := j
+					var png []byte
+					if pr := a.project(j.ProjectID); pr != nil {
+						png = pr.IconPNG
+					}
+					// A bar only while it runs: a queued build, or one that
+					// waits for approval, has its words and nothing to fill.
+					f := -2.0
+					if j.Status == domain.JobRunning {
+						var definite bool
+						if f, definite = overallProgress(j, jobBuildsProject(j)); !definite {
+							f = -1
+						}
+					}
+					flyoutRow("act-"+j.ID, png, j.Snapshot.App.Name, stageLabel(j), f, func() {
+						a.closeFlyoutAnd(func() { a.openProject(j.ProjectID, 0) })
+					})
 				}
 			}
-		}
-		if recent := a.flyoutRecent(active); len(recent) > 0 {
-			flyoutSection(c, T("tray.recent"))
-			for _, pr := range recent {
-				id := pr.ID
-				if flyoutRow(c.Key(id), pr.IconPNG, pr.Config.App.Name, projectHost(pr), -2) {
-					a.closeFlyoutAnd(func() { a.openProject(id, 0) })
+			if recent := a.flyoutRecent(active); len(recent) > 0 {
+				flyoutSection(T("tray.recent"))
+				for _, pr := range recent {
+					id := pr.ID
+					flyoutRow("rec-"+id, pr.IconPNG, pr.Config.App.Name, projectHost(pr), -2, func() {
+						a.closeFlyoutAnd(func() { a.openProject(id, 0) })
+					})
 				}
 			}
-		}
-		ui.Box(c).Height(0.5).Background(p.Divider).Margin(6, 10).Shrink(0)
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(0, 4).Children(func() {
-			if kit.Button(c.Key("open"), T("tray.open"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM + 4, Icon: icons.Library}).Clicked() {
+		})
+		ui.Box().Style(style.Height(0.5), style.Background(menuDivider), style.Margin(6, 10), style.NoShrink(true))
+		ui.Row().Style(style.Gap(2), style.Align(style.Center), style.Padding(0, 4)).Children(func() {
+			kit.Button(T("tray.open"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM + 4, Icon: icons.Library}).Key("open").OnClick(func() {
 				a.closeFlyoutAnd(func() { a.nav(secLibrary) })
-			}
-			ui.Spacer(c)
-			if kit.IconButton(c.Key("builds"), icons.Builds, T("tray.viewBuilds")).Clicked() {
+			})
+			ui.Spacer()
+			kit.IconButton(icons.Builds, T("tray.viewBuilds")).Key("builds").OnClick(func() {
 				a.closeFlyoutAnd(func() { a.nav(secBuilds) })
-			}
+			})
 			// The footer menu: the notch HUD toggle (the same as Settings ›
 			// Builds), and Quit, where a menu bar app keeps it.
-			kit.IconButton(c.Key("more"), icons.More, T("common.more")).Menu(func(m *ui.Menu) {
+			kit.IconButton(icons.More, T("common.more")).Key("more").Menu(func(m *ui.Menu) {
 				on := a.ui.ShowHUD == nil || *a.ui.ShowHUD
-				if m.Item(T("hud.setting")).Checked(on).Chosen() {
+				m.Item(T("hud.setting")).Checked(on).OnClick(func() {
 					v := !on
 					a.ui.ShowHUD = &v
 					a.ui.save()
 					a.syncHUD()
-				}
+					a.bump()
+				})
 				m.Separator()
-				if m.Item(T("menu.quit")).Shortcut(ui.Cmd, ui.KeyQ).Chosen() {
+				m.Item(T("menu.quit")).Shortcut(ui.Cmd, ui.KeyQ).OnClick(func() {
 					mygo.App.Quit()
-				}
+				})
 			})
 		})
 	})
@@ -405,39 +430,44 @@ func projectHost(pr domain.Project) string {
 }
 
 // flyoutSection is a section's small heading, aligned with the rows' text.
-func flyoutSection(c *ui.Context, s string) {
-	kit.Eyebrow(c, s).Padding(10, 10, 4, 10)
+func flyoutSection(s string) {
+	kit.Eyebrow(s).Style(style.Padding(10, 10, 4, 10))
 }
 
 // flyoutRow is one row of the flyout, as a menu item: the icon, the name,
 // a quiet detail on the right, and under the name a bar when progress is
-// at least -1 (-1 is indeterminate; -2 shows none). It reports a click.
-func flyoutRow(c *ui.Context, png []byte, name, detail string, progress float64) bool {
-	p := design.Of(c)
-	row := ui.ButtonBase(c).Label(name).Row().Justify(ui.Start).Gap(10).Padding(5, 10).Radius(8).AlignItems(ui.Center).
-		FocusRing(false).Transition(design.Transition(c))
-	hov := row.Hovered() || row.FocusVisible()
-	if hov {
-		row.Background(p.Hover)
+// at least -1 (-1 is indeterminate; -2 shows none).
+func flyoutRow(key string, png []byte, name, detail string, progress float64, onClick func()) {
+	hov := ui.NewSignal(false)
+	row := ui.ButtonBase().Key(key).Label(name).Style(
+		style.Direction(style.Horizontal), style.Justify(style.Start),
+		style.Gap(10), style.Padding(5, 10), style.Radius(8), style.Align(style.Center),
+		style.Hover(style.Background(menuHover)),
+		style.FocusVisible(style.Background(menuHover)),
+		design.Transition(),
+	).FocusRing(false)
+	row.OnHover(func(in bool) { hov.Set(in) })
+	if onClick != nil {
+		row.OnClick(onClick)
 	}
 	row.Children(func() {
-		kit.AppIconOpts(c, png, name, 26, kit.IconOpts{})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(design.FontBody).FontWeight(design.WeightMedium).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
-				ui.Text(c, detail).FontSize(design.FontSmall).TextColor(p.TextTertiary).SingleLine().TruncateMiddle().MaxWidth(150)
+		kit.AppIconOpts(png, name, 26, kit.IconOpts{})
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(5)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(name).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(design.WeightMedium)), style.TextColor(ldText), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				ui.Text(detail).Style(style.FontSize(design.FontSmall), style.TextColor(scTextTert), style.SingleLine(true), style.MaxWidth(150)).TruncateMiddle()
 			})
 			if progress >= -1 {
-				kit.ProgressBar(c, progress).Height(4)
+				kit.ProgressBar(progress).Style(style.Height(4))
 			}
 		})
-		col := p.TextTertiary
-		if !hov {
-			col = ui.Transparent
-		}
-		kit.Glyph(c, icons.ChevronRt, 13, col)
+		kit.Glyph(icons.ChevronRt, 13, scTextTert).Style(style.Dynamic(func() style.Attr {
+			if hov.Get() || row.FocusVisible() {
+				return style.Opacity(1)
+			}
+			return style.Opacity(0)
+		}))
 	})
-	return row.Clicked()
 }
 
 func (a *App) trayMenu(active []domain.BuildJob) *mygo.Menu {
@@ -445,9 +475,7 @@ func (a *App) trayMenu(active []domain.BuildJob) *mygo.Menu {
 		return func(*mygo.MenuItem, *mygo.Window) {
 			a.showWindow()
 			fn()
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+			a.bump()
 		}
 	}
 	status := T("tray.ready")

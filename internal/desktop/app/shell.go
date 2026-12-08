@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mypack.dev/mypack/internal/desktop/design"
@@ -18,66 +19,107 @@ import (
 // every platform; only the window controls differ (traffic lights at the
 // left on macOS, caption buttons on the right elsewhere).
 
-func (a *App) view(c *ui.Context) {
-	design.Apply(c)
-	p := design.Of(c)
+var (
+	ldChrome      = style.LightDark(design.Light.Chrome, design.Dark.Chrome)
+	ldGroupBorder = style.LightDark(design.Light.GroupBorder, design.Dark.GroupBorder)
+	ldText        = style.LightDark(design.Light.Text, design.Dark.Text)
+	ldTextSec     = style.LightDark(design.Light.TextSecondary, design.Dark.TextSecondary)
+	ldAccent      = style.LightDark(design.Light.Accent, design.Dark.Accent)
+	ldAccentSoft  = style.LightDark(design.Light.AccentSoft, design.Dark.AccentSoft)
+	ldDropScrim   = style.LightDark(design.Fade(design.Light.Window, 0.86), design.Fade(design.Dark.Window, 0.86))
+)
+
+func (a *App) view() {
+	a.ensureSignals()
+	c := ui.Current()
+	design.Apply()
 	kit.Strings.Close = T("common.close")
-	c.Root().Background(p.Chrome)
-	win := ui.Box(c).Fill()
-	dragging := win.FileDragOver()
-	if files := win.DroppedFiles(); len(files) > 0 {
-		a.create.reset(a.host)
-		a.create.setInput(files[0])
-		a.nav(secCreate)
-	}
+	c.Root().Style(style.Background(ldChrome))
+
+	dragging := ui.NewSignal(false)
+	win := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	win.OnFileDragOver(func(over bool) { dragging.Set(over) })
+	win.OnFileDrop(func(files []string) {
+		dragging.Set(false)
+		if len(files) > 0 {
+			a.create.reset(a.host)
+			a.create.setInput(files[0])
+			a.nav(secCreate)
+		}
+	})
+
 	win.Children(func() {
 		// The chrome: one flat surface.
-		ui.Box(c).Absolute().Fill().PassThrough().AccessHidden(true).Background(p.Chrome)
-		ui.Row(c).Absolute().Fill().AlignItems(ui.Stretch).Children(func() {
-			a.sidebar(c)
+		ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(ldChrome)).PassThrough(true).AccessHidden(true)
+		ui.Row().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			a.sidebar()
 			in := design.CanvasInset
-			canvas := ui.Box(c).Grow(1).Basis(0).MinWidth(0).Margin(in, in, in, 0).Radius(design.RadiusCanvas).
-				Border(1, p.GroupBorder).Clip()
-			design.Tint(canvas, p.CanvasTop, p.CanvasBot)
-			design.Float(c, canvas)
-			// Behind a sheet or the palette the canvas blurs in, and clears after.
-			blur := float32(0)
-			if kit.ModalOpen() {
-				blur = 6
-			}
-			if b := canvas.AnimateTo("blur", blur, design.SpringSoft); b > 0.05 {
-				canvas.Blur(b)
-			}
+			canvasBg := style.LightDark(design.Light.CanvasTop.Mix(design.Light.CanvasBot, 0.5), design.Dark.CanvasTop.Mix(design.Dark.CanvasBot, 0.5))
+			blur := ui.Spring(func() float32 {
+				if kit.ModalOpen() {
+					return 6
+				}
+				return 0
+			})
+			canvas := ui.Box().Style(
+				style.Grow(1), style.Basis(0), style.MinWidth(0),
+				style.Margin(in, in, in, 0),
+				style.Radius(design.RadiusCanvas),
+				style.BorderWidth(1), style.BorderColor(ldGroupBorder),
+				style.Background(canvasBg),
+				style.Overflow(style.Clip),
+				style.Dynamic(func() style.Attr {
+					if b := blur.Get(); b > 0.05 {
+						return style.Blur(b)
+					}
+					return style.Attr{}
+				}),
+			)
+			design.Float(canvas)
 			canvas.Children(func() {
-				a.content(c)
+				a.content()
 				// Content scrolls under the toolbar, fading into the canvas.
 				// Scrolled, it firms into a bar with a hairline under it.
-				k := scrollCollapse()
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(design.TitleBarH+14*(1-k)).PassThrough().AccessHidden(true).
-					LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-						{Color: p.CanvasTop, At: 0}, {Color: p.CanvasTop, At: 0.62 + 0.38*k}, {Color: design.Fade(p.CanvasTop, k*0.96), At: 1}}}).
-					BorderWidth(0, 0, 0.5, 0).BorderColor(design.Fade(p.Divider, k))
-				a.toolbar(c)
+				ui.Box().Style(
+					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+					style.BorderWidth(0, 0, 0.5, 0),
+					style.Dynamic(func() style.Attr {
+						k := scrollCollapse()
+						p := design.Of()
+						return style.Of(
+							style.Height(design.TitleBarH+14*(1-k)),
+							ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+								{Color: p.CanvasTop, At: 0},
+								{Color: p.CanvasTop, At: 0.62 + 0.38*k},
+								{Color: design.Fade(p.CanvasTop, k*0.96), At: 1},
+							}}),
+							style.BorderColor(design.Fade(p.Divider, k)),
+						)
+					}),
+				).PassThrough(true).AccessHidden(true)
+
+				a.toolbar()
 			})
 		})
 	})
-	if dragging {
-		a.dropOverlay(c)
-	}
-	a.dialogs(c)
-	a.paletteView(c)
-	kit.Toasts(c)
-	a.drainToasts(c)
-	if a.setWin != nil && a.setWin.IsVisible() {
-		a.setWin.Invalidate() // it shows the same state
-	}
-	if c.Shortcut(0, ui.KeyEscape) {
+	ui.Show(dragging.Get, func() {
+		a.dropOverlay()
+	})
+	a.dialogs()
+	a.paletteView()
+	kit.Toasts()
+	ui.Effect(func() {
+		a.rev.Get()
+		a.drainToasts()
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.escape()
-	}
+	})
 }
 
 // drainToasts shows the queued toasts in the window drawing c.
-func (a *App) drainToasts(c *ui.Context) {
+func (a *App) drainToasts() {
+	c := ui.Current()
 	for _, t := range a.toasts {
 		typ := ""
 		switch t.kind {
@@ -108,10 +150,10 @@ func (a *App) escape() {
 		a.nav(secLibrary)
 	case secLibrary:
 		// Esc clears the search, then the filter.
-		if a.lib.query != "" {
-			a.lib.query = ""
+		if a.lib.query != nil && a.lib.query.Peek() != "" {
+			a.lib.query.Set("")
 		} else {
-			a.lib.filter = filterAll
+			a.setLibFilter(filterAll)
 		}
 	}
 }
@@ -121,212 +163,231 @@ func (a *App) escape() {
 // navGlide pairs the sidebar's selection pill across items, so it glides.
 type navGlide struct{}
 
-func (a *App) sidebar(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) sidebar() {
+	c := ui.Current()
 	bar := c.TitleBar()
-	ui.Column(c).Width(design.SidebarWidth).Shrink(0).Padding(0, 10, 12, 10).Children(func() {
+	ui.Column().Style(style.Width(design.SidebarWidth), style.NoShrink(true), style.Padding(0, 10, 12, 10)).Children(func() {
 		// The window controls' strip (traffic lights on macOS), with the
 		// brand where there are none.
-		ui.Row(c).Height(design.TitleBarH).Shrink(0).DragWindow().AlignItems(ui.Center).Padding(0, 0, 0, max(6, bar.Left)).Gap(8).Children(func() {
-			if bar.Left == 0 {
-				kit.BrandMark(c, 22)
-				ui.Text(c, "MyPack").FontSize(design.FontTitle3).FontWeight(design.WeightBold).TextColor(p.Text).LetterSpacing(design.TrackTitle)
-			}
+		ui.Row().Style(
+			style.Height(design.TitleBarH), style.NoShrink(true), style.Align(style.Center), style.Gap(8),
+			style.Dynamic(func() style.Attr {
+				return style.Padding(0, 0, 0, max(6, bar.Get().Left))
+			}),
+		).DragWindow().Children(func() {
+			ui.Show(func() bool { return bar.Get().Left == 0 }, func() {
+				kit.BrandMark(22)
+				ui.Text("MyPack").Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackTitle))
+			})
 		})
-		ui.Column(c).Gap(1).Role(ui.RoleNavigation).Label(T("nav.label")).Children(func() {
-			updates := 0
-			for _, in := range a.installs {
-				if in.UpdateReason != "" {
-					updates++
-				}
-			}
-			badge := ""
-			if updates > 0 {
-				badge = fmt.Sprint(updates)
-			}
-			a.navItem(c, secLibrary, icons.Library, T("nav.library"), badge)
-			a.navItem(c, secDiscover, icons.Discover, T("nav.discover"), "")
-			a.navItem(c, secExtensions, icons.Puzzle, T("nav.extensions"), "")
-			// Builds running: a spinner, and their count when more than one.
-			running := ""
-			if n := len(a.activeJobs()); n == 1 {
-				running = "•"
-			} else if n > 1 {
-				running = "•" + fmt.Sprint(n)
-			}
-			a.navItem(c, secBuilds, icons.Builds, T("nav.builds"), running)
-		})
-		// Pinned apps, then recent projects (those not pinned).
-		pinned := a.pinnedItems()
-		if len(pinned) > 0 {
-			a.sidebarPinned(c, pinned)
-		}
-		// Recent gives room to the pins: 6 rows, down to 3.
-		var recent []domain.Project
-		limit := max(3, 6-len(pinned))
-		for _, pr := range a.projects {
-			if len(recent) < limit && !a.ui.isPinned(pr.ID) {
-				recent = append(recent, pr)
-			}
-		}
-		if len(recent) > 0 {
-			kit.Eyebrow(c, T("nav.recent")).Padding(20, 10, 8, 10)
-			ui.Column(c).Gap(1).Children(func() {
-				for _, pr := range recent {
-					pr := pr
-					active := a.section == secProject && a.projectID == pr.ID
-					row := ui.ButtonBase(c.Key(pr.ID)).Label(pr.Config.App.Name).Row().Justify(ui.Start).Height(30).PaddingX(8).Gap(9).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					kit.NavRow(c, row, active)
-					kbd := row.FocusVisible()
-					row.Children(func() {
-						kit.FocusMark(c, kbd, 10)
-						if active {
-							a.navPill(c)
-						}
-						kit.AppIconOpts(c, pr.IconPNG, pr.Config.App.Name, 18, kit.IconOpts{})
-						fg := p.TextSecondary
-						if active {
-							fg = p.Text
-						}
-						ui.Text(c, pr.Config.App.Name).FontSize(design.FontBody).TextColor(fg).SingleLine().MinWidth(0).Grow(1)
-						if j := a.latestJob(pr.ID); j != nil && (j.Status == domain.JobRunning || j.Status == domain.JobQueued) {
-							kit.BuildingSpinner(c, 12, p.Accent)
-						}
-					})
-					if row.Clicked() {
-						a.openProject(pr.ID, 0)
+		ui.Dynamic(func() {
+			a.rev.Get()
+			ui.Column().Style(style.Gap(1)).Role(ui.RoleNavigation).Label(T("nav.label")).Children(func() {
+				updates := 0
+				for _, in := range a.installs {
+					if in.UpdateReason != "" {
+						updates++
 					}
 				}
+				badge := ""
+				if updates > 0 {
+					badge = fmt.Sprint(updates)
+				}
+				a.navItem(secLibrary, icons.Library, T("nav.library"), badge)
+				a.navItem(secDiscover, icons.Discover, T("nav.discover"), "")
+				a.navItem(secExtensions, icons.Puzzle, T("nav.extensions"), "")
+				// Builds running: a spinner, and their count when more than one.
+				running := ""
+				if n := len(a.activeJobs()); n == 1 {
+					running = "•"
+				} else if n > 1 {
+					running = "•" + fmt.Sprint(n)
+				}
+				a.navItem(secBuilds, icons.Builds, T("nav.builds"), running)
 			})
-		}
-		ui.Spacer(c)
-		ui.Column(c).Gap(1).Children(func() {
-			a.navItem(c, secRuntimes, icons.Runtimes, T("nav.runtimes"), "")
-			if a.sideRow(c, "settings", icons.Settings, T("nav.settings"), a.updateBadge(), true, false, nil) {
-				if a.updateBadge() != "" {
-					a.openSettings(paneUpdates) // where the waiting update is
-				} else {
-					a.openSettings("")
+			// Pinned apps, then recent projects (those not pinned).
+			pinned := a.pinnedItems()
+			if len(pinned) > 0 {
+				a.sidebarPinned(pinned)
+			}
+			// Recent gives room to the pins: 6 rows, down to 3.
+			var recent []domain.Project
+			limit := max(3, 6-len(pinned))
+			for _, pr := range a.projects {
+				if len(recent) < limit && !a.ui.isPinned(pr.ID) {
+					recent = append(recent, pr)
 				}
 			}
+			if len(recent) > 0 {
+				kit.Eyebrow(T("nav.recent")).Style(style.Padding(20, 10, 8, 10))
+				ui.Column().Style(style.Gap(1)).Children(func() {
+					for _, pr := range recent {
+						pr := pr
+						active := a.section == secProject && a.projectID == pr.ID
+						row := ui.ButtonBase().Key(pr.ID).Label(pr.Config.App.Name).Style(style.Direction(style.Horizontal), style.Justify(style.Start), style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(9), style.Align(style.Center), style.Cursor(style.CursorPointer))
+						kit.NavRow(row, active)
+						row.Children(func() {
+							kit.FocusMark(row, 10)
+							if active {
+								a.navPill()
+							}
+							kit.AppIconOpts(pr.IconPNG, pr.Config.App.Name, 18, kit.IconOpts{})
+							fg := ldTextSec
+							if active {
+								fg = ldText
+							}
+							ui.Text(pr.Config.App.Name).Style(style.FontSize(design.FontBody), style.TextColor(fg), style.SingleLine(true), style.MinWidth(0), style.Grow(1))
+							if j := a.latestJob(pr.ID); j != nil && (j.Status == domain.JobRunning || j.Status == domain.JobQueued) {
+								kit.BuildingSpinner(12, ldAccent)
+							}
+						})
+						row.OnClick(func() {
+							a.openProject(pr.ID, 0)
+						})
+					}
+				})
+			}
+		})
+		ui.Spacer()
+		ui.Dynamic(func() {
+			a.rev.Get()
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				a.navItem(secRuntimes, icons.Runtimes, T("nav.runtimes"), "")
+				a.sideRow("settings", icons.Settings, T("nav.settings"), a.updateBadge(), true, false, nil, func() {
+					if a.updateBadge() != "" {
+						a.openSettings(paneUpdates) // where the waiting update is
+					} else {
+						a.openSettings("")
+					}
+				})
+			})
 		})
 	})
 }
 
 // navPill is the sidebar's selection (kit.NavPill), gliding between items.
-func (a *App) navPill(c *ui.Context) { kit.NavPill(c, navGlide{}) }
+func (a *App) navPill() { kit.NavPill(navGlide{}) }
 
-func (a *App) navItem(c *ui.Context, s section, ic *ui.SVG, label, badge string) {
-	if a.sideRow(c, string(s), ic, label, badge, s == secLibrary, a.section == s, nil) {
+func (a *App) navItem(s section, ic *ui.SVG, label, badge string) {
+	a.sideRow(string(s), ic, label, badge, s == secLibrary, a.section == s, nil, func() {
 		a.nav(s)
-	}
+	})
 }
 
 // sideRow is one sidebar row, the selection pill gliding between rows that
-// share glide (navGlide when nil); it reports a click. A badge of "•"
-// (and a count after it) is a spinner; accent marks a count to act on.
-func (a *App) sideRow(c *ui.Context, key string, ic *ui.SVG, label, badge string, accent, active bool, glide any) bool {
-	p := design.Of(c)
+// share glide (navGlide when nil). A badge of "•" (and a count after it) is a
+// spinner; accent marks a count to act on.
+func (a *App) sideRow(key string, ic *ui.SVG, label, badge string, accent, active bool, glide any, onClick func()) {
 	if glide == nil {
 		glide = navGlide{}
 	}
-	row := ui.ButtonBase(c.Key(key)).Label(label).Row().Justify(ui.Start).Height(30).PaddingX(9).Gap(10).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Current(ui.CurrentPage)
-	kit.NavRow(c, row, active)
-	kbd := row.FocusVisible()
-	if !active {
-		row.Current(ui.CurrentNone)
+	cur := ui.CurrentNone
+	if active {
+		cur = ui.CurrentPage
 	}
+	row := ui.ButtonBase().Key(key).Label(label).Style(style.Direction(style.Horizontal), style.Justify(style.Start), style.Height(30), style.Padding(0, 9, 0, 9), style.Gap(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Current(cur)
+	kit.NavRow(row, active)
 	row.Children(func() {
-		kit.FocusMark(c, kbd, 10)
+		kit.FocusMark(row, 10)
 		if active {
-			kit.NavPill(c, glide)
+			kit.NavPill(glide)
 		}
-		col, tc := p.TextSecondary, p.TextSecondary
+		col, tc := ldTextSec, ldTextSec
 		if active {
-			col, tc = p.Accent, p.Text
+			col, tc = ldAccent, ldText
 		}
-		kit.Glyph(c, ic, 16, col)
+		kit.Glyph(ic, 16, col)
 		w := design.WeightMedium
 		if active {
 			w = design.WeightSemibold
 		}
-		ui.Text(c, label).FontSize(design.FontBody).FontWeight(w).TextColor(tc).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(label).Style(style.FontSize(design.FontBody), style.FontWeight(style.Weight(w)), style.TextColor(tc), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		switch {
 		case badge == "":
 		case strings.HasPrefix(badge, "•"):
-			kit.BuildingSpinner(c, 12, p.Accent)
+			kit.BuildingSpinner(12, ldAccent)
 			if n := strings.TrimPrefix(badge, "•"); n != "" {
-				kit.NavCount(c, n, false)
+				kit.NavCount(n, false)
 			}
 		default:
-			kit.NavCount(c, badge, accent)
+			kit.NavCount(badge, accent)
 		}
 	})
-	return row.Clicked()
+	if onClick != nil {
+		row.OnClick(onClick)
+	}
 }
 
 // ---- toolbar --------------------------------------------------------------------
 
-func (a *App) toolbar(c *ui.Context) {
-	row := ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(design.TitleBarH).Padding(0, toolbarEnd(c), 0, 20).Gap(8).AlignItems(ui.Center).
-		DragWindow().Role(ui.RoleToolbar).Label(T("toolbar.label"))
-	a.toolbarW = row.Bounds().W
+func (a *App) toolbar() {
+	c := ui.Current()
+	tb := c.TitleBar()
+	row := ui.Row().Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+		style.Height(design.TitleBarH), style.Gap(8), style.Align(style.Center),
+		style.Dynamic(func() style.Attr {
+			return style.Padding(0, toolbarEnd(tb.Get()), 0, 20)
+		}),
+	).DragWindow().Role(ui.RoleToolbar).Label(T("toolbar.label"))
+	rowSize := row.Size()
 	row.Children(func() {
-		a.toolbarTitle(c)
-		ui.Spacer(c).MinWidth(8)
-		switch a.section {
-		case secLibrary:
-			a.libraryToolbar(c)
-		case secProject:
-			a.projectToolbar(c)
-		case secDiscover:
-			a.discoverToolbar(c)
-		}
-		switch a.section {
-		case secLibrary, secProject, secCreate, secGallery, secExtensions:
-		default:
-			// Elsewhere the search pill opens the palette.
-			kit.ToolbarSearch(c.Key("search"), kit.ToolbarSearchOpts{Placeholder: T("library.search"), Hotkey: a.accel(scPalette), OnPalette: a.togglePalette})
-		}
-		switch {
-		case a.section == secCreate && a.create.building == "":
-			// Over the inspector: its settings search and Build, so both
-			// stay in reach however far the settings scroll.
-			if a.create.ready() && !a.inspectorNarrow() {
-				a.createToolbar(c)
+		ui.Dynamic(func() {
+			a.rev.Get()
+			a.toolbarTitle()
+		})
+		ui.Spacer().Style(style.MinWidth(8))
+		ui.Dynamic(func() {
+			a.rev.Get()
+			switch a.section {
+			case secLibrary:
+				a.libraryToolbar()
+			case secProject:
+				a.projectToolbar()
+			case secDiscover:
+				a.discoverToolbar()
 			}
-		case a.section == secExtensions:
-			a.extToolbar(c)
-		case a.section == secProject || a.section == secCreate:
-			// The project's own Build is the primary here.
-			// The project's Build is the primary here, so New App is a
-			// quiet button, but still says what it does.
-			if kit.Button(c.Key("tb-build"), T("menu.newApp"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ToolbarControl, Icon: icons.Plus}).Clicked() {
-				a.newApp()
+			switch a.section {
+			case secLibrary, secProject, secCreate, secGallery, secExtensions:
+			default:
+				// Elsewhere the search pill opens the palette.
+				kit.ToolbarSearch(kit.ToolbarSearchOpts{Placeholder: T("library.search"), Hotkey: a.accel(scPalette), OnPalette: a.togglePalette}).Key("search")
 			}
-		default:
-			if kit.NewPill(c.Key("tb-build"), T("menu.newApp"), a.accel(scNewApp), a.toolbarW > 0 && a.toolbarW < 700).Clicked() {
-				a.newApp()
+			switch {
+			case a.section == secCreate && a.create.building == "":
+				// Over the inspector: its settings search and Build, so both
+				// stay in reach however far the settings scroll.
+				if a.create.ready() && !a.inspectorNarrow() {
+					a.createToolbar()
+				}
+			case a.section == secExtensions:
+				a.extToolbar()
+			case a.section == secProject || a.section == secCreate:
+				kit.Button(T("menu.newApp"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ToolbarControl, Icon: icons.Plus}).Key("tb-build").OnClick(func() {
+					a.newApp()
+				})
+			default:
+				w := rowSize.Get().Width
+				kit.NewPill(T("menu.newApp"), a.accel(scNewApp), w > 0 && w < 700).Key("tb-build").OnClick(func() {
+					a.newApp()
+				})
 			}
-		}
-		windowButtons(c, a.win)
+		})
+		windowButtons(a.win)
 	})
 }
 
 // toolbarEnd is a toolbar's right padding: clear of the system's window
 // controls where they overlap the canvas, and a pill's breadth from the
 // canvas edge where the view draws its own (as from the top).
-func toolbarEnd(c *ui.Context) float32 {
+func toolbarEnd(tb ui.TitleBar) float32 {
 	if ownWindowButtons {
 		return (design.TitleBarH - design.ToolbarControl) / 2
 	}
-	return max(c.TitleBar().Right-design.CanvasInset, 0) + 14
+	return max(tb.Right-design.CanvasInset, 0) + 14
 }
 
-func (a *App) toolbarTitle(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) toolbarTitle() {
 	title, sub := "", ""
 	switch a.section {
 	case secLibrary:
@@ -355,28 +416,33 @@ func (a *App) toolbarTitle(c *ui.Context) {
 	case secProject:
 		// The page shows the app's name and site large; the bar keeps only Back.
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.MinWidth(0), style.Shrink(1)).Children(func() {
 		if a.section == secProject || a.section == secCreate {
-			if kit.ToolbarIcon(c.Key("back"), icons.ChevronLeft, T("nav.back")).Clicked() {
+			kit.ToolbarIcon(icons.ChevronLeft, T("nav.back")).Key("back").OnClick(func() {
 				a.nav(secLibrary)
-			}
+			})
 		}
 		if a.section == secExtensions && a.ext.edit.open {
-			if kit.ToolbarIcon(c.Key("back"), icons.ChevronLeft, T("nav.back")).Clicked() {
+			kit.ToolbarIcon(icons.ChevronLeft, T("nav.back")).Key("back").OnClick(func() {
 				a.closeExtEditor(false)
-			}
+			})
 		}
 		if title == "" {
 			return
 		}
-		ui.Column(c).Gap(0).MinWidth(0).Padding(0, 4).Children(func() {
-			ui.Text(c, title).FontSize(design.FontTitle3).FontWeight(design.WeightBold).TextColor(p.Text).SingleLine().Role(ui.RoleHeading).
-				LetterSpacing(design.TrackTitle)
+		ui.Column().Style(style.Gap(0), style.MinWidth(0), style.Padding(0, 4)).Children(func() {
+			ui.Text(title).Style(style.FontSize(design.FontTitle3), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.SingleLine(true), style.LetterSpacing(design.TrackTitle)).Role(ui.RoleHeading)
+
 			if sub != "" {
 				// The subtitle folds away as the page scrolls under the bar.
-				k := scrollCollapse()
-				ui.Box(c).Height(15 * (1 - k)).Clip().Opacity(1 - k).Children(func() {
-					ui.Text(c, sub).FontSize(design.FontCaption).TextColor(p.TextSecondary).SingleLine()
+				ui.Box().Style(
+					style.Overflow(style.Clip),
+					style.Dynamic(func() style.Attr {
+						k := scrollCollapse()
+						return style.Of(style.Height(15*(1-k)), style.Opacity(1-k))
+					}),
+				).Children(func() {
+					ui.Text(sub).Style(style.FontSize(design.FontCaption), style.TextColor(ldTextSec), style.SingleLine(true))
 				})
 			}
 		})
@@ -385,40 +451,53 @@ func (a *App) toolbarTitle(c *ui.Context) {
 
 // ---- content --------------------------------------------------------------------
 
-func (a *App) content(c *ui.Context) {
-	ui.Box(c.Key("pages")).Absolute().Fill().Children(func() { a.pageView(c) })
+func (a *App) content() {
+	ui.Box().Key("pages").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		// The page fades in when it changes, not on every bump: App state
+		// changes (a build's progress, many a second) remake only what is
+		// inside the page's column, which stays, so it does not flash.
+		ui.DynamicOn(func() string {
+			a.rev.Get()
+			return string(a.section) + "/" + a.projectID
+		}, func(key string) {
+			kit.PageSwap(ui.Column().Key(key).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill))).Children(func() {
+				ui.Dynamic(func() {
+					a.rev.Get()
+					a.pageView()
+				})
+			})
+		})
+	})
 }
 
-func (a *App) pageView(c *ui.Context) {
-	kit.PageSwap(ui.Column(c.Key(string(a.section) + a.projectID)).Absolute().Fill()).Children(func() {
-		switch a.section {
-		case secLibrary:
-			a.libraryView(c)
-		case secDiscover:
-			a.discoverView(c)
-		case secExtensions:
-			a.extensionsView(c)
-		case secBuilds:
-			a.buildsView(c)
-		case secRuntimes:
-			a.runtimesView(c)
-		case secCreate:
-			a.createView(c)
-		case secProject:
-			a.projectView(c)
-		case secGallery:
-			a.galleryView(c)
-		}
-	})
+func (a *App) pageView() {
+	switch a.section {
+	case secLibrary:
+		a.libraryView()
+	case secDiscover:
+		a.discoverView()
+	case secExtensions:
+		a.extensionsView()
+	case secBuilds:
+		a.buildsView()
+	case secRuntimes:
+		a.runtimesView()
+	case secCreate:
+		a.createView()
+	case secProject:
+		a.projectView()
+	case secGallery:
+		a.galleryView()
+	}
 }
 
 // page is the standard scrolling content column; it starts under the
 // toolbar and scrolls beneath it. Every page uses the canvas's full width,
 // inset by the same gutter as the toolbar's title, so no page leaves empty
 // bands at its sides.
-func page(c *ui.Context, body func()) {
-	ui.Scroll(c).Grow(1).Basis(0).ScrollbarInsets(design.TitleBarH, 0, 0).TrackScroll(&pageScroll).Children(func() {
-		ui.Column(c).FillWidth().Gap(24).Padding(design.TitleBarH+16, design.PageGutter, 48, design.PageGutter).Children(body)
+func page(body func()) {
+	ui.ScrollView().Style(style.Grow(1), style.Basis(0)).ScrollbarInsets(style.Edges{Top: design.TitleBarH}).TrackScroll(pageScroll).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(24), style.Padding(design.TitleBarH+16, design.PageGutter, 48, design.PageGutter)).Children(body)
 	})
 }
 
@@ -450,18 +529,23 @@ func stageLabel(j domain.BuildJob) string {
 
 // dropOverlay is the whole-window drop state while a file is dragged over
 // mypack: drop it anywhere to make an app of it.
-func (a *App) dropOverlay(c *ui.Context) {
-	p := design.Of(c)
+func (a *App) dropOverlay() {
 	fade := design.Tween(design.MotionFast, design.EaseStd)
-	ui.Column(c.Key("drop")).Absolute().Fill().Center().Gap(10).PassThrough().Background(design.Fade(p.Window, 0.86)).
-		Transition(ui.ElementTransition{Animation: &fade, Enter: &ui.Motion{}, Exit: &ui.Motion{}}).Children(func() {
-		ui.Box(c).Absolute().Top(14).Left(14).Right(14).Bottom(14).PassThrough().AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.StrokeDashed(r, p.Accent, design.RadiusCanvas+4, 2)
+	ui.Column().Key("drop").Style(
+		style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill),
+		style.Align(style.Center), style.Justify(style.Center), style.Gap(10),
+		style.Background(ldDropScrim),
+		style.Enter(style.Opacity(0)),
+		style.Exit(style.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: fade, Opacity: true}),
+	).PassThrough(true).Children(func() {
+		ui.Box().Style(style.Position(style.Absolute), style.Top(14), style.Left(14), style.Right(14), style.Bottom(14)).PassThrough(true).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+			pt.StrokeDashed(r, design.Of().Accent, design.RadiusCanvas+4, 2)
 		})
-		ui.Row(c.Key("dropicon")).Size(64, 64).Radius(18).Center().Background(p.AccentSoft).Children(func() {
-			kit.Glyph(c, icons.Import, 30, p.Accent)
+		ui.Row().Key("dropicon").Style(style.Width(64), style.Height(64), style.Radius(18), style.Align(style.Center), style.Justify(style.Center), style.Background(ldAccentSoft)).Children(func() {
+			kit.Glyph(icons.Import, 30, ldAccent)
 		})
-		ui.Text(c, T("drop.title")).FontSize(design.FontDisplay).FontWeight(design.WeightBold).TextColor(p.Text).LetterSpacing(design.TrackDisplay)
-		kit.Secondary(c, T("drop.body"))
+		ui.Text(T("drop.title")).Style(style.FontSize(design.FontDisplay), style.FontWeight(style.Weight(design.WeightBold)), style.TextColor(ldText), style.LetterSpacing(design.TrackDisplay))
+		kit.Secondary(T("drop.body"))
 	})
 }

@@ -83,7 +83,7 @@ func (s *shell) e2eHook() {
 					gp := s.gl.page
 					ww, wh := s.win.Size()
 					cw, ch := s.win.ContentSize()
-					info := fmt.Sprintf("phase=%d url=%s cover=%v area=%+v card=%+v win=%dx%d content=%dx%d", s.gl.phase, s.gl.url, s.cover != nil, s.gl.area, s.gl.card, ww, wh, cw, ch)
+					info := fmt.Sprintf("phase=%d url=%s cover=%v area=%+v card=%+v win=%dx%d content=%dx%d", s.gl.phase.Peek(), s.gl.url.Peek(), s.cover.Peek() != nil, s.gl.area, s.gl.card, ww, wh, cw, ch)
 					if gp != nil {
 						go func() {
 							v, _ := gp.Eval("innerWidth+'x'+innerHeight+' scrollY='+scrollY+' vv='+(visualViewport&&visualViewport.offsetTop)+'/'+(visualViewport&&visualViewport.height)+' doc='+document.documentElement.clientHeight")
