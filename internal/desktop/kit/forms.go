@@ -315,6 +315,9 @@ type Option struct {
 }
 
 // PopUp is a pop-up button choosing one option's Value into *selected.
+// OnChange handlers the caller chains run after *selected is updated, so
+// they always see the new Value (Watch alone can race the caller's
+// OnChange depending on flush order).
 func PopUp(selected *string, options []Option, label string) ui.Element {
 	labels := make([]string, len(options))
 	cur := ""
@@ -327,19 +330,22 @@ func PopUp(selected *string, options []Option, label string) ui.Element {
 	if cur == "" && len(options) > 0 {
 		cur = options[0].Label
 	}
+	apply := func(v string) {
+		for _, o := range options {
+			if o.Label == v {
+				*selected = o.Value
+				return
+			}
+		}
+	}
+	apply(cur) // keep *selected aligned when we fell back to options[0]
 	sig := ui.NewSignal(cur)
 	e := ui.Select(sig, labels).Label(label).Style(
 		s.Height(design.Control), s.Radius(design.RadiusControl),
 		s.Background(ldButtonFill), s.BorderWidth(0.5), s.BorderColor(ldBorderStrong),
 	)
-	ui.Watch(sig.Get, func(v, _ string) {
-		for _, o := range options {
-			if o.Label == v {
-				*selected = o.Value
-				break
-			}
-		}
-	})
+	// First OnChange: write Value before any caller OnChange (they chain after).
+	e.OnChange(func() { apply(sig.Peek()) })
 	design.Elevate(e, design.Lifted)
 	return e
 }
