@@ -190,12 +190,14 @@ chocolatey() {
     <title>MyPack</title>
     <authors>MyPack contributors</authors>
     <owners>sinhong2011</owners>
+    <copyright>Copyright (c) 2026 MyPack contributors</copyright>
     <projectUrl>$homepage</projectUrl>
     <licenseUrl>$homepage/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>$homepage</projectSourceUrl>
+    <packageSourceUrl>$homepage</packageSourceUrl>
     <bugTrackerUrl>$homepage/issues</bugTrackerUrl>
-    <iconUrl>https://raw.githubusercontent.com/$repo/main/assets/AppIcon-1024.png</iconUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/$repo@v$version/assets/AppIcon-1024.png</iconUrl>
     <releaseNotes>$homepage/releases/tag/v$version</releaseNotes>
     <tags>mypack desktop webview website app-builder</tags>
     <summary>$desc.</summary>
@@ -325,6 +327,11 @@ self_test() {
   grep -q "pkgver=1.2.3$" "$t/out/aur/PKGBUILD"
   grep -q "InstallerUrl: https://github.com/$repo/releases/download/v1.2.3/mypack-setup-1.2.3-arm64.exe" \
     "$t/out/winget/manifests/m/MyPack/MyPack/1.2.3/$winget_id.installer.yaml"
+  local n="$t/out/chocolatey/mypack.nuspec"
+  grep -q "<iconUrl>https://cdn.jsdelivr.net/gh/$repo@v1.2.3/assets/AppIcon-1024.png</iconUrl>" "$n"
+  ! grep -q "raw.githubusercontent.com" "$n"
+  grep -q "<copyright>Copyright (c) 2026 MyPack contributors</copyright>" "$n"
+  grep -q "<packageSourceUrl>$homepage</packageSourceUrl>" "$n"
   assets 0.2.0-beta.1
   [[ $deb_amd64 == "mypack_0.2.0~beta.1_amd64.deb" && $rpm_arm64 == "mypack-0.2.0~beta.1-1.aarch64.rpm" ]]
   echo "packages.sh: examples pass"
