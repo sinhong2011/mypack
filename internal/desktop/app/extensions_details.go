@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -219,6 +221,7 @@ func (a *App) extDetailSheet() {
 			ui.Column().Style(style.Gap(14), style.Padding(0, 2, 2, 2)).Children(func() {
 				if e != nil {
 					a.extManageGroup(e)
+					a.extOptionsGroup(e)
 				}
 				a.extFactsGroup(e, hub, m)
 			})
@@ -413,6 +416,98 @@ func (a *App) extFactsGroup(e *userscript.Entry, hub *catalog.Script, m userscri
 			kit.Button(T("ext.detail.reveal"), kit.ButtonOpts{Variant: kit.Ghost, Size: design.ControlSM, Icon: icons.Folder}).Key("reveal").OnClick(func() {
 				a.reveal(filepath.Join(userscript.Dir(), e.ID, "script.user.js"))
 			})
+		}
+	})
+}
+
+// extOptionsGroup renders declarative @mypack-options as native controls.
+func (a *App) extOptionsGroup(e *userscript.Entry) {
+	st := a.extStore()
+	eff, schema, ok, err := st.EffectiveSettings(e.ID)
+	if err != nil {
+		a.toastErr(err)
+		return
+	}
+	if !ok {
+		return
+	}
+	kit.Group(T("ext.detail.options"), func() {
+		kit.Caption(T("ext.detail.options.desc"))
+		for _, o := range schema.Options {
+			o := o
+			raw := eff[o.Key]
+			switch o.Type {
+			case "boolean":
+				on := false
+				_ = json.Unmarshal(raw, &on)
+				kit.SettingRow(o.Label, o.Description, func() {
+					kit.Switch(&on, o.Label).Key("opt-" + o.Key).OnChange(func() {
+						b, _ := json.Marshal(on)
+						if err := st.SetSetting(e.ID, o.Key, b); err != nil {
+							a.toastErr(err)
+							return
+						}
+						a.toast(T("ext.detail.options.saved"), T("ext.restartHint"), 1)
+					})
+				})
+			case "select":
+				cur := ""
+				_ = json.Unmarshal(raw, &cur)
+				opts := make([]kit.Option, 0, len(o.Choices))
+				for _, c := range o.Choices {
+					opts = append(opts, kit.Option{Value: c.Value, Label: c.Label})
+				}
+				kit.SettingBlock(o.Label, o.Description, func() {
+					kit.PopUp(&cur, opts, o.Label).Key("opt-" + o.Key).OnChange(func() {
+						b, _ := json.Marshal(cur)
+						if err := st.SetSetting(e.ID, o.Key, b); err != nil {
+							a.toastErr(err)
+							return
+						}
+						a.toast(T("ext.detail.options.saved"), T("ext.restartHint"), 1)
+					})
+				})
+			case "string", "number":
+				val := ""
+				if o.Type == "string" {
+					_ = json.Unmarshal(raw, &val)
+				} else {
+					var n float64
+					if json.Unmarshal(raw, &n) == nil {
+						val = strconv.FormatFloat(n, 'f', -1, 64)
+					}
+				}
+				ph := o.Placeholder
+				kit.SettingBlock(o.Label, o.Description, func() {
+					save := func() {
+						var b []byte
+						var err error
+						if o.Type == "number" {
+							n, e2 := strconv.ParseFloat(strings.TrimSpace(val), 64)
+							if e2 != nil {
+								a.toastErr(e2)
+								return
+							}
+							b, err = json.Marshal(n)
+						} else {
+							b, err = json.Marshal(val)
+						}
+						if err != nil {
+							a.toastErr(err)
+							return
+						}
+						if err := st.SetSetting(e.ID, o.Key, b); err != nil {
+							a.toastErr(err)
+							return
+						}
+						a.toast(T("ext.detail.options.saved"), T("ext.restartHint"), 1)
+					}
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						kit.TextField(&val, o.Label, kit.FieldOpts{Placeholder: ph, OnSubmit: save}).Key("opt-" + o.Key).Style(style.Grow(1))
+						kit.Button(T("ext.detail.options.apply"), kit.ButtonOpts{}).Key("opt-apply-" + o.Key).OnClick(save)
+					})
+				})
+			}
 		}
 	})
 }

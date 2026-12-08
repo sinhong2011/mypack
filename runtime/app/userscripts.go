@@ -40,10 +40,11 @@ const (
 
 // gmScript is one userscript loaded in this launch.
 type gmScript struct {
-	id      string
-	name    string
-	grants  map[string]bool
-	connect []string
+	id         string
+	name       string
+	grants     map[string]bool
+	connect    []string
+	optionKeys map[string]bool // declared @mypack-options keys (shared settings)
 }
 
 // gmService backs the GM_* API of userscripts. Scripts are known by the
@@ -91,7 +92,14 @@ func (a *App) loadUserScripts(profile string) []inject.UserScript {
 	out := make([]inject.UserScript, 0, len(scripts))
 	for _, s := range scripts {
 		tok := newToken()
-		gm.scripts[tok] = &gmScript{id: s.ID, name: s.Name, grants: s.Meta.Grants(), connect: s.Meta.Connect}
+		optKeys := map[string]bool{}
+		if eff, schema, ok, err := st.EffectiveSettings(s.ID); err != nil {
+			log.Printf("mypack-runtime: userscripts: options of %s: %v", s.ID, err)
+		} else if ok {
+			optKeys = schema.OptionKeys()
+			_ = eff // merged at read time in values()
+		}
+		gm.scripts[tok] = &gmScript{id: s.ID, name: s.Name, grants: s.Meta.Grants(), connect: s.Meta.Connect, optionKeys: optKeys}
 		us := inject.UserScript{
 			Token: tok, Name: s.Name, Namespace: s.Meta.Namespace, Version: s.Meta.Version, Description: s.Meta.Description,
 			RunAt: s.Meta.RunAt, NoFrames: s.Meta.NoFrames, Code: s.Code, Requires: s.Requires,
@@ -165,6 +173,16 @@ func (b *bridgeService) GMSetValue(ctx context.Context, token, key, value string
 	}
 	b.gm.mu.Lock()
 	defer b.gm.mu.Unlock()
+	if s.optionKeys[key] {
+		st := userscript.Store{Dir: userscript.Dir()}
+		if err := st.SetSetting(s.id, key, json.RawMessage(value)); err != nil {
+			return err
+		}
+		// Keep the in-memory map in sync for this launch.
+		v := b.gm.values(s.id)
+		v[key] = json.RawMessage(value)
+		return nil
+	}
 	v := b.gm.values(s.id)
 	v[key] = json.RawMessage(value)
 	total := 0
@@ -189,6 +207,19 @@ func (b *bridgeService) GMDeleteValue(ctx context.Context, token, key string) er
 	}
 	b.gm.mu.Lock()
 	defer b.gm.mu.Unlock()
+	if s.optionKeys[key] {
+		st := userscript.Store{Dir: userscript.Dir()}
+		vals, err := st.ReadSettings(s.id)
+		if err != nil {
+			return err
+		}
+		delete(vals, key)
+		if err := st.WriteSettings(s.id, vals); err != nil {
+			return err
+		}
+		delete(b.gm.values(s.id), key)
+		return nil
+	}
 	delete(b.gm.values(s.id), key)
 	return b.gm.save(s.id)
 }
@@ -203,6 +234,27 @@ func (g *gmService) values(id string) map[string]json.RawMessage {
 		if err := json.Unmarshal(b, &v); err != nil {
 			log.Printf("mypack-runtime: userscripts: values of %s: %v", id, err)
 			v = map[string]json.RawMessage{}
+		}
+	}
+	// Declared options are shared (Chrome-like): defaults + settings.json
+	// overlay the per-app profile for those keys only.
+	var optKeys map[string]bool
+	for _, s := range g.scripts {
+		if s.id == id {
+			optKeys = s.optionKeys
+			break
+		}
+	}
+	if len(optKeys) > 0 {
+		st := userscript.Store{Dir: userscript.Dir()}
+		if eff, _, ok, err := st.EffectiveSettings(id); err != nil {
+			log.Printf("mypack-runtime: userscripts: settings of %s: %v", id, err)
+		} else if ok {
+			for k, raw := range eff {
+				if optKeys[k] {
+					v[k] = raw
+				}
+			}
 		}
 	}
 	g.vals[id] = v

@@ -160,6 +160,12 @@ app's cookies, only to the page's own host or the script's `@connect` hosts (`*`
 `GM_notification` (the Notification shim), `GM_openInTab`, `GM_getResource*`, `GM_info` and the `GM.*` promise forms
 work page-side. `GM_registerMenuCommand` is a no-op for now. Examples: the extensions repository above.
 
+An extension may declare Chrome-like options with `// @mypack-options {…}` (inline JSON) or a
+`@resource mypack-options` file (usually `options.json` next to the script). Schema version 1
+supports `boolean`, `string`, `number` and `select`. MyPack's Extensions details sheet renders
+native controls; values are shared across apps in `<userscripts>/<id>/settings.json` and appear
+in `GM_getValue` for those keys (needs `@grant GM_getValue`). Reopen apps to apply.
+
 In a built app, Settings → Extensions lists the store's extensions as that app sees them: for its site or not, turned
 off in MyPack, not chosen for this app, running now. A "Run in this app" switch keeps the app's own off list in
 `<profile>/extensions.json` (`runtime/app/ext_settings.go`). The runtime never writes the shared store. Pages load
