@@ -46,6 +46,19 @@ func (a *App) setInspectorWidth(w float32) {
 	a.ui.InspectorWidth = a.clampInspectorWidth(w)
 }
 
+// inspectorScroll is the settings column's scroll. a.bump() remakes the
+// page (and this ScrollView); without TrackScroll the offset jumps to the
+// top on every edit. One ScrollState per section/project keeps the place
+// while editing, and resets when the project or page changes.
+func (a *App) inspectorScroll() *ui.ScrollState {
+	key := string(a.section) + "/" + a.projectID
+	if a.inspScrl == nil || a.inspScrlKey != key {
+		a.inspScrl = ui.NewScrollState()
+		a.inspScrlKey = key
+	}
+	return a.inspScrl
+}
+
 // head, when given, is pinned above the inspector's scroll (its search).
 // inspectorNarrow reports whether preview and inspector stack in one
 // column (no room for both side by side).
@@ -100,7 +113,7 @@ func (a *App) previewInspector(preview, inspector, footer func(), head ...func()
 				ui.Column().Key("head").Style(s.Padding(design.TitleBarH+12, 20, 12, 20)).Children(head[0])
 				top, inset = 4, 0
 			}
-			ui.ScrollView().Key("inspector:"+string(a.section)+a.projectID).Style(s.Grow(1), s.Basis(0)).ScrollbarInsets(s.Edges{Top: inset}).Children(func() {
+			ui.ScrollView().Key("inspector:"+string(a.section)+a.projectID).Style(s.Grow(1), s.Basis(0)).ScrollbarInsets(s.Edges{Top: inset}).TrackScroll(a.inspectorScroll()).Children(func() {
 				// Its first heading lines up with the preview's first row.
 				ui.Column().Style(s.Width(s.Fill), s.Gap(22), s.Padding(top, 20, 24, 20)).Children(inspector)
 			})

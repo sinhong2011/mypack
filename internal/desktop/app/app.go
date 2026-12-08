@@ -47,18 +47,20 @@ type App struct {
 	host        config.Target
 	ui          uiState
 
-	section    section
-	projectID  string
-	projTab    int     // 0 overview, 1 settings
-	toolbarW   float32 // the toolbar's width last frame (compact controls when narrow)
-	inspDrag   bool    // the settings column's left edge is being dragged
-	hud        hudState
-	status     map[string]*statusState // the build status blocks, per job
-	steps      map[string]*stepTrack   // the build step lists, per job
-	trayPhase  float64                 // the menu-bar ring's turn while a build's % is unknown
-	traySpin   bool                    // the build HUD near the notch
-	previewBox ui.Rect                 // the preview column's viewport last frame (the stage fills it)
-	autoOpen   map[string]time.Time    // jobs installed & opened automatically, and when
+	section     section
+	projectID   string
+	projTab     int             // 0 overview, 1 settings
+	toolbarW    float32         // the toolbar's width last frame (compact controls when narrow)
+	inspDrag    bool            // the settings column's left edge is being dragged
+	inspScrl    *ui.ScrollState // project/create inspector scroll (kept across bump)
+	inspScrlKey string          // section/project the inspScrl belongs to
+	hud         hudState
+	status      map[string]*statusState // the build status blocks, per job
+	steps       map[string]*stepTrack   // the build step lists, per job
+	trayPhase   float64                 // the menu-bar ring's turn while a build's % is unknown
+	traySpin    bool                    // the build HUD near the notch
+	previewBox  ui.Rect                 // the preview column's viewport last frame (the stage fills it)
+	autoOpen    map[string]time.Time    // jobs installed & opened automatically, and when
 
 	loaded   bool
 	settings appservice.Settings

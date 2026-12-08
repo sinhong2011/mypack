@@ -593,23 +593,35 @@ func (a *App) runtimeVersionPicker(ed *editorState) {
 	for _, o := range listed {
 		known[o.Value] = true
 	}
-	opts := append(listed, kit.Option{Value: runtimeCustomValue, Label: T("set.runtime.custom")})
-	sel := cfg.Runtime.Version
-	if ed.rtCustom || !known[sel] {
-		sel = runtimeCustomValue
+	opts := append(append([]kit.Option(nil), listed...), kit.Option{Value: runtimeCustomValue, Label: T("set.runtime.custom")})
+	// display is what the pop-up shows; cfg.Runtime.Version stays the pin
+	// (including while Custom is open and the user types).
+	display := cfg.Runtime.Version
+	if ed.rtCustom || !known[display] {
+		display = runtimeCustomValue
 	}
-	old := sel
-	kit.PopUp(&sel, opts, T("set.runtime")).Key("rt").Style(style.Width(240)).OnChange(func() {
-		if sel != old {
-			ed.rtCustom = sel == runtimeCustomValue
-			if !ed.rtCustom && cfg.Runtime.Version != sel {
-				cfg.Runtime.Version = sel
-				ed.changed()
+	wasCustom := display == runtimeCustomValue
+	kit.PopUp(&display, opts, T("set.runtime")).Key("rt").Style(style.Width(240)).OnChange(func() {
+		nowCustom := display == runtimeCustomValue
+		ed.rtCustom = nowCustom
+		if nowCustom {
+			if !wasCustom {
+				a.bump() // reveal the custom field
 			}
-			a.bump()
+			return
 		}
+		if cfg.Runtime.Version != display {
+			cfg.Runtime.Version = display
+			ed.changed()
+		}
+		if wasCustom {
+			a.bump() // hide the custom field
+		}
+		// Picking another published version: no bump. The Select already
+		// shows it; statusSignal refreshes the save pill; bump would remake
+		// the inspector and was snapping the choice back on a stale redraw.
 	})
-	if sel == runtimeCustomValue {
+	if display == runtimeCustomValue {
 		ver := strings.TrimSpace(cfg.Runtime.Version)
 		bad := !runtimeVerRe.MatchString(ver)
 		kit.TextField(&cfg.Runtime.Version, T("set.runtime"), kit.FieldOpts{
