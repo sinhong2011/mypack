@@ -1034,5 +1034,9 @@
   "ext.search.installed": "Search installed",
   "ext.search.hub": "Search the Hub",
   "ext.tab.installed": "Installed",
-  "ext.tab.hub": "Hub"
+  "ext.tab.hub": "Hub",
+  "ext.detail.options": "Options",
+  "ext.detail.options.desc": "Settings this extension declares. They apply in every app that runs it. Reopen those apps to apply.",
+  "ext.detail.options.saved": "Options saved",
+  "ext.detail.options.apply": "Apply"
 }

@@ -892,5 +892,9 @@
   "ext.search.installed": "搜尋已安裝",
   "ext.search.hub": "搜尋擴充中心",
   "ext.tab.installed": "已安裝",
-  "ext.tab.hub": "擴充中心"
+  "ext.tab.hub": "擴充中心",
+  "ext.detail.options": "選項",
+  "ext.detail.options.desc": "呢個擴充功能提供嘅設定。所有執行佢嘅 App 都會用。重新開啟嗰啲 App 先至生效。",
+  "ext.detail.options.saved": "已儲存選項",
+  "ext.detail.options.apply": "套用"
 }

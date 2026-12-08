@@ -43,6 +43,11 @@ type Meta struct {
 	UpdateURL    string     `json:"updateURL,omitempty"`
 	DownloadURL  string     `json:"downloadURL,omitempty"`
 	Homepage     string     `json:"homepage,omitempty"`
+	// OptionsInline is JSON from // @mypack-options {...}.
+	OptionsInline string `json:"optionsInline,omitempty"`
+	// OptionsResource names the @resource that holds the schema
+	// (default mypack-options when that resource exists).
+	OptionsResource string `json:"optionsResource,omitempty"`
 }
 
 // Resource is one @resource line.
@@ -122,6 +127,12 @@ func Parse(src string) (Meta, error) {
 		case "homepage", "homepageURL", "website", "source":
 			if m.Homepage == "" && (strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "http://")) {
 				m.Homepage = val
+			}
+		case "mypack-options":
+			if strings.HasPrefix(val, "{") {
+				m.OptionsInline = val
+			} else if val != "" {
+				m.OptionsResource = val
 			}
 		}
 	}
