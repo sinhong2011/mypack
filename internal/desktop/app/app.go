@@ -647,6 +647,11 @@ func (a *App) nav(s section) {
 	if s == secCreate && a.section != secCreate {
 		a.create.focus = true
 	}
+	// Recheck the Extensions hub whenever the page is opened so a publish
+	// that landed while MyPack stayed running is not hidden behind the cache.
+	if s == secExtensions && a.section != secExtensions {
+		a.refreshHubScripts()
+	}
 	a.section = s
 	if s != secProject {
 		a.projectID = ""
