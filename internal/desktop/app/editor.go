@@ -48,6 +48,7 @@ type editorState struct {
 	search   searchState // the header's search: icon → field
 	group    int
 	headers  map[string]*ui.Element // accordion rows, for ↑/↓
+	openSigs map[string]*ui.Signal[bool] // accordion open, survives bump/search remakes
 	newDom   string
 	newAllow string
 	newHide  string
@@ -63,6 +64,21 @@ func (ed *editorState) querySignal() *ui.Signal[string] {
 		ed.querySig = ui.NewSignal(ed.query)
 	}
 	return ed.querySig
+}
+
+// settingOpenSig is the durable open signal for one Advanced Settings
+// group. initial is used only the first time; later toggles keep the
+// signal so Reveal and the chevron spring are not remade away.
+func (ed *editorState) settingOpenSig(key string, initial bool) *ui.Signal[bool] {
+	if ed.openSigs == nil {
+		ed.openSigs = map[string]*ui.Signal[bool]{}
+	}
+	if sig := ed.openSigs[key]; sig != nil {
+		return sig
+	}
+	sig := ui.NewSignal(initial)
+	ed.openSigs[key] = sig
+	return sig
 }
 
 func (ed *editorState) statusSignal() *ui.Signal[uint64] {
@@ -325,11 +341,16 @@ func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
 			kit.Follow(kit.GroupBox().Key("card")).Children(func() {
 				for idx, sg := range list {
 					idx, g, rows := idx, sg.g, sg.rows
-					open := q != "" || a.ui.SettingsOpen[key(g.id)]
 					h := ed.headers[g.id]
 					if h == nil {
 						h = &ui.Element{}
 						ed.headers[g.id] = h
+					}
+					openSig := ed.settingOpenSig(key(g.id), a.ui.SettingsOpen[key(g.id)])
+					// Searching forces every match open without writing the
+					// persisted map; otherwise the durable signal decides.
+					isOpen := func() bool {
+						return strings.TrimSpace(ed.querySignal().Get()) != "" || openSig.Get()
 					}
 					kit.Follow(ui.Column().Key(g.id)).Children(func() {
 						hdr := ui.ButtonBase().Key("h").Label(g.title).Style(
@@ -339,7 +360,7 @@ func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
 							style.Hover(style.Background(p.Hover)),
 							style.FocusVisible(style.Background(p.Hover)),
 							design.Transition(),
-						).Role(ui.RoleDisclosure).Expanded(open).FocusRing(false).Ref(h)
+						).Role(ui.RoleDisclosure).Expanded(isOpen).FocusRing(false).Ref(h)
 						hdr.Children(func() {
 							kit.FocusMark(hdr, 0)
 							ui.Row().Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() { kit.Glyph(g.icon, 16, p.TextSecondary) })
@@ -356,21 +377,28 @@ func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
 									}
 								}
 							})
-							turn := float32(0)
-							if open {
-								turn = 90
-							}
+							// Spring like kit.Disclosure: survives without bump.
+							turn := ui.Spring(func() float32 {
+								if isOpen() {
+									return 90
+								}
+								return 0
+							})
 							kit.Glyph(icons.ChevronRt, 14, p.TextTertiary).Style(
-								style.Rotate(turn),
-								ui.Animate(&ui.Transition{Animation: design.SpringSoft, Pose: true}),
+								style.Dynamic(func() style.Attr { return style.Rotate(turn.Get()) }),
 							)
 						})
 						hdr.OnClick(func() {
-							if q == "" {
-								a.ui.SettingsOpen[key(g.id)] = !a.ui.SettingsOpen[key(g.id)]
-								a.ui.save()
-								a.bump()
+							// While searching, rows stay forced open; do not
+							// toggle or bump (bump would remake the page and
+							// discard Reveal / Follow motion).
+							if strings.TrimSpace(ed.querySignal().Peek()) != "" {
+								return
 							}
+							next := !openSig.Peek()
+							openSig.Set(next)
+							a.ui.SettingsOpen[key(g.id)] = next
+							a.ui.save()
 						})
 						// ↑/↓ move between the rows.
 						if idx > 0 {
@@ -389,7 +417,9 @@ func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
 								}
 							})
 						}
-						if open {
+						// Show remounts only this body so kit.Reveal can play;
+						// a page-wide bump would throw the animation away.
+						ui.Show(isOpen, func() {
 							kit.Reveal(ui.Column().Key("body").Style(style.Padding(0, 0, 4, 0), style.BorderColor(p.Divider), style.BorderWidth(0.5, 0, 0, 0)).
 								Dividers(style.Rule{Width: 0.5, Color: p.Divider})).Children(func() {
 								for k, r := range rows {
@@ -403,18 +433,20 @@ func (a *App) settingsEditor(ed *editorState, pr *domain.Project) {
 										}
 									})
 								}
-								if g.reset != nil && q == "" {
+								if g.reset != nil {
 									reset := g.reset
-									ui.Row().Key("resetrow").Style(style.Padding(6, 8)).Children(func() {
-										kit.Button(T("editor.resetGroup"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("reset").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
-											reset()
-											ed.changed()
-											a.bump()
+									ui.Show(func() bool { return strings.TrimSpace(ed.querySignal().Get()) == "" }, func() {
+										ui.Row().Key("resetrow").Style(style.Padding(6, 8)).Children(func() {
+											kit.Button(T("editor.resetGroup"), kit.ButtonOpts{Variant: kit.Ghost, Size: 26}).Key("reset").Style(style.FontWeight(style.Weight(design.WeightRegular))).OnClick(func() {
+												reset()
+												ed.changed()
+												a.bump()
+											})
 										})
 									})
 								}
 							})
-						}
+						})
 					})
 				}
 			})
