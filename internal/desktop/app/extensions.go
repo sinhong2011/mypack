@@ -44,6 +44,7 @@ type extState struct {
 	tabSig    *ui.Signal[int] // tab, followed by the tab body alone
 	tabDir    int             // the side the last tab change came from
 	adding    bool            // the Add Extension sheet
+	hubBusy   bool            // a hub list fetch is in flight
 }
 
 // extReview is the sheet shown before anything is installed.
@@ -66,17 +67,32 @@ type extReview struct {
 
 func (a *App) extStore() userscript.Store { return userscript.Store{Dir: userscript.Dir()} }
 
-// loadExtensions reads the installed scripts and the hub list (bundled at
-// once, then the latest in the background).
+// loadExtensions reads the installed scripts and seeds the hub list from the
+// bundled offline copy, then rechecks the remote hub in the background.
 func (a *App) loadExtensions() {
 	a.ext.hub = catalog.BundledScripts().Scripts
 	a.reloadInstalledExtensions()
+	a.refreshHubScripts()
+}
+
+// refreshHubScripts rechecks the published hub list (skips any day-old disk
+// cache). Opening Extensions calls this so a new publish shows without waiting
+// 24 hours or deleting ~/Library/Caches/mypack/scripts.json.
+func (a *App) refreshHubScripts() {
+	if a.ext.hubBusy {
+		return
+	}
+	a.ext.hubBusy = true
 	go func() {
 		s := catalog.LatestScripts(context.Background())
 		if a.win == nil {
 			return
 		}
-		a.win.Update(func() { a.ext.hub = s.Scripts; a.bump() })
+		a.win.Update(func() {
+			a.ext.hubBusy = false
+			a.ext.hub = s.Scripts
+			a.bump()
+		})
 	}()
 }
 

@@ -22,8 +22,9 @@ import (
 // list (index.json on its hub branch): each entry points at one exact file
 // (its address at the merged commit) and its SHA-256, so a script cannot
 // change after review: the app refuses a download whose hash differs.
-// Like Discover, the list ships in every build (scripts.json, a copy of
-// the published one) and is refreshed from there.
+// The list ships in every build (scripts.json, a copy of the published one)
+// as an offline fallback only. Opening Extensions always rechecks the remote
+// list; a day-old disk cache is never preferred over a successful fetch.
 
 //go:embed scripts.json
 var bundledScripts []byte
@@ -165,21 +166,19 @@ func FetchScripts(ctx context.Context) (Scripts, error) {
 	return s, nil
 }
 
-// LatestScripts is a fresh cache, else a fetch, else a stale cache, else
-// the bundled list.
+// LatestScripts fetches the hub list. Unlike Discover's Latest, a still-fresh
+// disk cache is not enough: Extensions must show today's published hub. The
+// cache and the bundled list are used only when the fetch fails (offline).
 func LatestScripts(ctx context.Context) Scripts {
+	if s, err := FetchScripts(ctx); err == nil {
+		return s
+	}
 	var cached Scripts
 	var cerr error = errors.New("no cache")
 	if p := scriptsCachePath(); p != "" {
 		if b, err := os.ReadFile(p); err == nil {
 			cached, cerr = ParseScripts(b)
-			if st, err := os.Stat(p); cerr == nil && err == nil && time.Since(st.ModTime()) < CacheTTL {
-				return cached
-			}
 		}
-	}
-	if s, err := FetchScripts(ctx); err == nil {
-		return s
 	}
 	if cerr == nil {
 		return cached
