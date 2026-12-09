@@ -352,6 +352,9 @@ func PopUp(selected *string, options []Option, label string) ui.Element {
 
 // Switch is mypack's switch: the thumb travels on a spring and stretches
 // while pressed, the track fills with the accent.
+// OnChange handlers the caller chains run after *on is updated, so they
+// always see the new value (Watch alone can race the caller's OnChange
+// depending on flush order — same fix as PopUp).
 func Switch(on *bool, label string) ui.Element {
 	sig := ui.NewSignal(*on)
 	pressed := ui.NewSignal(false)
@@ -367,6 +370,8 @@ func Switch(on *bool, label string) ui.Element {
 		}),
 		ui.Animate(&ui.Transition{Animation: design.Tween(design.MotionBase, design.EaseStd), Colors: true}),
 	).Label(label).FocusRing(false)
+	// First OnChange: write *on before any caller OnChange (they chain after).
+	track.OnChange(func() { *on = sig.Peek() })
 	ui.Watch(sig.Get, func(v, _ bool) {
 		*on = v
 	})
