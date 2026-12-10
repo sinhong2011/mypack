@@ -362,7 +362,9 @@ func (a *App) pageOptionsIn(s *mygo.Session) mygo.PageOptions {
 		// calling page against the navigation policy.
 		TrustedOrigins:  []string{"*"},
 		SwipeNavigation: true,
-		DevTools:        mygo.DevToolsDisabled,
+		// Unmuted play() must work (timeline videos that start muted).
+		Autoplay: mygo.AutoplayAllow,
+		DevTools: mygo.DevToolsDisabled,
 	}
 	if a.cfg.WebView.DevTools {
 		p.DevTools = mygo.DevToolsEnabled

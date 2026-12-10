@@ -176,6 +176,13 @@ func TestDownloadBody(t *testing.T) {
 	}
 }
 
+func TestPageOptionsAllowAutoplay(t *testing.T) {
+	a := &App{cfg: &config.Config{}}
+	if got := a.pageOptions().Autoplay; got != mygo.AutoplayAllow {
+		t.Fatalf("Autoplay = %d, want AutoplayAllow so unmuted video can play", got)
+	}
+}
+
 func TestOnWillDownloadSetsPath(t *testing.T) {
 	dir := t.TempDir()
 	a := &App{cfg: &config.Config{}}
