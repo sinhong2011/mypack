@@ -433,6 +433,25 @@ func TestGlassBackground(t *testing.T) {
 // The installer bundles DefaultRuntimeVersion. A feature that needs a newer
 // runtime makes every project using it download one on first build, even on
 // a fresh install, so the default must keep up with MinRuntime.
+func TestURLScheme(t *testing.T) {
+	if got := URLScheme("app.mypack.com.x"); got != "app-mypack-com-x" {
+		t.Fatalf("x.com identifier: %q", got)
+	}
+	if got := URLScheme("App.Mypack.Com.X"); got != "app-mypack-com-x" {
+		t.Fatalf("case: %q", got)
+	}
+	if URLScheme("bad") != "" || URLScheme("") != "" || URLScheme("com") != "" {
+		t.Fatal("invalid identifiers must not become schemes")
+	}
+	id := SuggestIdentifier("X", Source{Type: SourceURL, Value: "https://x.com/i/status/1"})
+	if id != "app.mypack.com.x" {
+		t.Fatalf("SuggestIdentifier(x.com) = %q", id)
+	}
+	if URLScheme(id) != "app-mypack-com-x" {
+		t.Fatalf("scheme for %s = %q", id, URLScheme(id))
+	}
+}
+
 func TestDefaultRuntimeCoversEveryFeature(t *testing.T) {
 	host := Target{OS: "darwin", Arch: "arm64"}
 	for name, on := range map[string]func(*Config){

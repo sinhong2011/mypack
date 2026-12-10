@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1168,6 +1169,36 @@ func (s *Service) inst(id string) *domain.Installation {
 		}
 	}
 	return nil
+}
+
+func (s *Service) OpenAppURL(ctx context.Context, identifier, rawURL string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	identifier = strings.TrimSpace(identifier)
+	rawURL = strings.TrimSpace(rawURL)
+	if identifier != "" {
+		for _, in := range s.installs {
+			if in.Identifier == identifier && in.State != domain.InstallMissing {
+				return nil
+			}
+		}
+		return &domain.Error{Code: "APP_MISSING", Message: "No installed app has that identifier.", Remediation: "Build and install the app, or use mypack://open?url=…"}
+	}
+	if rawURL == "" {
+		return &domain.Error{Code: appservice.CodeInvalidInput, Message: "A URL is required."}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return &domain.Error{Code: appservice.CodeInvalidInput, Message: "Only http and https links can be opened in an app."}
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, in := range s.installs {
+		h := config.RegistrableHost(in.SourceURL)
+		if h != "" && (host == h || strings.HasSuffix(host, "."+h)) && in.State != domain.InstallMissing {
+			return nil
+		}
+	}
+	return notFound("An app for that site")
 }
 
 func (s *Service) OpenInstallation(ctx context.Context, id string) error {

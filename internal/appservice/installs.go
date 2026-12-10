@@ -3,14 +3,18 @@ package appservice
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"mypack.dev/mypack/internal/domain"
+	"mypack.dev/mypack/internal/installer"
 	"mypack.dev/mypack/internal/storage"
 	"mypack.dev/mypack/pkg/config"
+	"mypack.dev/mypack/runtime/routing"
 )
 
 // InstallAndOpen implements Service.
@@ -174,6 +178,123 @@ func (s *Impl) OpenInstallation(ctx context.Context, id string) (err error) {
 			Remediation: "Repair or reinstall the app."}
 	}
 	return s.inst.Launch(in.Path)
+}
+
+// OpenAppURL implements Service.
+func (s *Impl) OpenAppURL(ctx context.Context, identifier, rawURL string) (err error) {
+	defer func() { s.audit(ctx, "gui", "installation.open-url", identifier, err) }()
+	identifier = strings.TrimSpace(identifier)
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL != "" && !isWebURL(rawURL) {
+		return newErr(CodeInvalidInput, "Only http and https links can be opened in an app.", "")
+	}
+
+	var e routing.Entry
+	switch {
+	case identifier != "":
+		in, ierr := s.installationByIdentifier(ctx, identifier)
+		if ierr != nil {
+			return ierr
+		}
+		e = routingEntry(in)
+		if rawURL != "" && !appOwnsURL(s.installedConfig(ctx, in), rawURL) {
+			rawURL = "" // never navigate a built app to a host it does not own
+		}
+	default:
+		if rawURL == "" {
+			return newErr(CodeInvalidInput, "A URL is required.", "Use mypack://open?url=<encoded> or mypack://app/<identifier>.")
+		}
+		u, _ := url.Parse(rawURL)
+		es, rerr := s.RoutingEntries(ctx)
+		if rerr != nil {
+			return rerr
+		}
+		got, ok := routing.Match(es, u.Hostname(), "", func(p string) bool {
+			_, err := os.Stat(p)
+			return err == nil
+		})
+		if !ok {
+			return newErr(CodeNotFound, "No installed app owns that site.", "Create an app for it.")
+		}
+		e = got
+	}
+
+	if rawURL != "" {
+		return routing.Open(runtime.GOOS, e, rawURL)
+	}
+	if e.BundlePath == "" {
+		return newErr("APP_MISSING", "The app is no longer installed.", "Repair or reinstall the app.")
+	}
+	return s.inst.Launch(e.BundlePath)
+}
+
+func (s *Impl) installationByIdentifier(ctx context.Context, identifier string) (domain.Installation, error) {
+	all, err := s.store.ListInstallations(ctx)
+	if err != nil {
+		return domain.Installation{}, err
+	}
+	for _, in := range all {
+		if in.Identifier != identifier {
+			continue
+		}
+		if in.State == domain.InstallExternal || in.State == domain.InstallMissing || in.Path == "" {
+			continue
+		}
+		if _, err := os.Stat(in.Path); err != nil {
+			return in, &domain.Error{Code: "APP_MISSING", Message: in.Name + " is no longer at " + in.Path,
+				Remediation: "Repair or reinstall the app."}
+		}
+		return in, nil
+	}
+	return domain.Installation{}, newErr("APP_MISSING", "No installed app has that identifier.", "Build and install the app, or use mypack://open?url=…")
+}
+
+func routingEntry(in domain.Installation) routing.Entry {
+	e := routing.Entry{Identifier: in.Identifier, BundlePath: in.Path}
+	if runtime.GOOS != "darwin" {
+		e.Executable = installer.Executable(in.Path)
+	}
+	return e
+}
+
+func isWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && !strings.ContainsAny(raw, " \t\r\n\x00")
+}
+
+func appOwnsURL(cfg *config.Config, raw string) bool {
+	if cfg == nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := routing.NormalizeHost(u.Hostname())
+	if host == "" {
+		return false
+	}
+	var doms []string
+	if h := config.RegistrableHost(cfg.App.Source.Value); h != "" {
+		doms = append(doms, h)
+	}
+	if src, err := url.Parse(cfg.App.Source.Value); err == nil && src.Hostname() != "" {
+		doms = append(doms, src.Hostname())
+	}
+	doms = append(doms, cfg.WebView.Navigation.SafeDomains...)
+	if cfg.IsGroup() {
+		for _, m := range cfg.App.Group.Members {
+			if h := config.RegistrableHost(m.URL); h != "" {
+				doms = append(doms, h)
+			}
+		}
+	}
+	for _, d := range routing.ExpandHosts(doms...) {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenArtifact implements Service.

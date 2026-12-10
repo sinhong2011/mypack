@@ -132,7 +132,7 @@ func (a *App) decorateContextMenu(p *mygo.Page, e *mygo.ContextMenuEvent) {
 // open it in the main window when it belongs to this app, else in the
 // browser. It is never routed on to a third app (no hand-off loops).
 func (a *App) incomingAction(raw string) navigation.Action {
-	if !isWebURL(raw) || a.policy == nil {
+	if !incomingOK(raw, a.policy) {
 		return navigation.Block
 	}
 	// Treated as a user click: the user followed a link in another app.
@@ -146,11 +146,21 @@ func (a *App) incomingAction(raw string) navigation.Action {
 
 // handleIncomingURL receives a URL from OnOpenURL / a second instance.
 func (a *App) handleIncomingURL(raw string) {
+	raw = a.rewriteIncoming(raw)
+	if raw == "" {
+		return
+	}
 	if a.group != nil {
 		a.mu.Lock()
 		started := a.started
+		if !started {
+			a.pendingIncoming = raw
+		}
 		a.mu.Unlock()
 		if started && a.group.handleIncoming(raw) {
+			return
+		}
+		if !started {
 			return
 		}
 	}
@@ -182,6 +192,14 @@ func (a *App) handleIncomingURL(raw string) {
 
 // useLaunchURL applies a URL passed on the command line at launch.
 func (a *App) useLaunchURL(raw string) {
+	raw = a.rewriteIncoming(raw)
+	if raw == "" {
+		return
+	}
+	if a.group != nil {
+		a.pendingIncoming = raw
+		return
+	}
 	switch a.incomingAction(raw) {
 	case navigation.Internal:
 		a.startURL = raw
