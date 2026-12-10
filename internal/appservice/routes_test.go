@@ -97,7 +97,15 @@ func TestOpenAppURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "darwin" {
-		if err := os.WriteFile(filepath.Join(inst.Path, "app"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		// darwin uses `open -a <bundle>`. Windows needs a .exe; Linux an
+		// executable file. routing.Start is stubbed, so the contents never run.
+		name := "app"
+		body := []byte("#!/bin/sh\n")
+		if runtime.GOOS == "windows" {
+			name = filepath.Base(inst.Path) + ".exe"
+			body = []byte("MZ")
+		}
+		if err := os.WriteFile(filepath.Join(inst.Path, name), body, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

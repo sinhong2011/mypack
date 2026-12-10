@@ -186,26 +186,7 @@ func Run(svc appservice.Service) error {
 	if id := showProjectArg(os.Args[1:]); id != "" {
 		a.section, a.projectID = secProject, id
 	}
-	for _, arg := range os.Args[1:] {
-		if !strings.HasPrefix(arg, "mypack://") {
-			continue
-		}
-		switch d := parseDeepLink(arg); d.kind {
-		case kindLibrary:
-			a.section = secLibrary
-		case kindDiscover:
-			a.section = secDiscover
-		case kindCreate:
-			a.section = secCreate
-			if d.url != "" {
-				a.create.setInput(d.url)
-			}
-		case kindProject:
-			if validID(d.projectID) {
-				a.section, a.projectID = secProject, d.projectID
-			}
-		}
-	}
+	a.takeLaunchURL(os.Args[1:])
 
 	// Load settings synchronously so the first frame has the right
 	// language and appearance.

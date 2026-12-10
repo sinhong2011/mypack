@@ -76,6 +76,32 @@ func TestOpenExternalInputQueuesUntilWindow(t *testing.T) {
 	}
 }
 
+func TestTakeLaunchURLQueuesOpenAndSettings(t *testing.T) {
+	a := &App{}
+	a.takeLaunchURL([]string{"-psn_0_1", "mypack://settings/shortcuts"})
+	if a.pendingInput != "mypack://settings/shortcuts" {
+		t.Fatalf("pending settings = %q", a.pendingInput)
+	}
+
+	a = &App{}
+	a.takeLaunchURL([]string{"mypack://open?url=https://x.com/i/status/1"})
+	if a.pendingInput != "mypack://open?url=https://x.com/i/status/1" {
+		t.Fatalf("pending open = %q", a.pendingInput)
+	}
+
+	a = &App{}
+	a.takeLaunchURL([]string{"mypack://app/app.mypack.com.x?url=https://x.com/foo"})
+	if a.pendingInput != "mypack://app/app.mypack.com.x?url=https://x.com/foo" {
+		t.Fatalf("pending app = %q", a.pendingInput)
+	}
+
+	a = &App{}
+	a.takeLaunchURL([]string{"mypack://discover"})
+	if a.section != secDiscover || a.pendingInput != "mypack://discover" {
+		t.Fatalf("section=%s pending=%q", a.section, a.pendingInput)
+	}
+}
+
 func TestOnOpenAppURLOffersCreate(t *testing.T) {
 	t.Setenv("MYPACK_UI_STATE", filepath.Join(t.TempDir(), "ui.json"))
 	a := &App{svc: fakesvc.New(), create: createState{}}

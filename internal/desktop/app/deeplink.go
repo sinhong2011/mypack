@@ -109,6 +109,34 @@ func settingsPaneOf(id string) settingsPane {
 	return ""
 }
 
+// takeLaunchURL applies mypack:// arguments from a cold start. Library,
+// Discover, Create and Project set the first-frame section; every kind is
+// also queued so Settings / open / app still run after the window exists
+// even if OnOpenURL never repeats the argv URL.
+func (a *App) takeLaunchURL(args []string) {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "mypack://") {
+			continue
+		}
+		switch d := parseDeepLink(arg); d.kind {
+		case kindLibrary:
+			a.section = secLibrary
+		case kindDiscover:
+			a.section = secDiscover
+		case kindCreate:
+			a.section = secCreate
+			if d.url != "" {
+				a.create.setInput(d.url)
+			}
+		case kindProject:
+			if validID(d.projectID) {
+				a.section, a.projectID = secProject, d.projectID
+			}
+		}
+		a.openExternalInput(arg)
+	}
+}
+
 // openExternalInput handles a URL/file given by the OS (open-with, deep link).
 func (a *App) openExternalInput(s string) {
 	s = strings.TrimSpace(s)
