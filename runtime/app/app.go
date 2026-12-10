@@ -36,6 +36,8 @@ type App struct {
 	home            string             // URL "Home" and new windows load
 	startURL        string             // URL the first window loads
 	pendingIncoming string             // group deeplink queued until the window exists
+	lastIncoming    string             // rewritten URL last accepted from argv / OnOpenURL
+	lastIncomingAt  time.Time
 	preload         string
 
 	userScripts []inject.UserScript // installed userscripts that run in this app

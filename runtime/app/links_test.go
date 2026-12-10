@@ -257,3 +257,18 @@ func TestHandleIncomingCustomScheme(t *testing.T) {
 		t.Fatalf("javascript must not replace startURL: %q", a.startURL)
 	}
 }
+
+func TestIncomingDebouncesDuplicateLaunch(t *testing.T) {
+	a := testApp(t, "")
+	a.cfg.App.Identifier = "app.mypack.com.x"
+	a.home = "https://self.example/"
+	a.useLaunchURL("app-mypack-com-x://inbox")
+	if a.startURL != "https://self.example/inbox" {
+		t.Fatalf("launch: %q", a.startURL)
+	}
+	a.startURL = "https://self.example/"
+	a.handleIncomingURL("app-mypack-com-x://inbox")
+	if a.startURL != "https://self.example/" {
+		t.Fatalf("duplicate OnOpenURL replaced startURL: %q", a.startURL)
+	}
+}

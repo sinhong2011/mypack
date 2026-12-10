@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"time"
 
 	"mypack.dev/mypack/runtime/navigation"
 	"mypack.dev/mypack/runtime/routing"
@@ -144,10 +145,22 @@ func (a *App) incomingAction(raw string) navigation.Action {
 	}
 }
 
+// rememberIncoming is true the first time raw is seen in a one-second
+// window. macOS may deliver the same launch URL as argv and as OnOpenURL.
+func (a *App) rememberIncoming(raw string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if raw == a.lastIncoming && time.Since(a.lastIncomingAt) < time.Second {
+		return false
+	}
+	a.lastIncoming, a.lastIncomingAt = raw, time.Now()
+	return true
+}
+
 // handleIncomingURL receives a URL from OnOpenURL / a second instance.
 func (a *App) handleIncomingURL(raw string) {
 	raw = a.rewriteIncoming(raw)
-	if raw == "" {
+	if raw == "" || !a.rememberIncoming(raw) {
 		return
 	}
 	if a.group != nil {
@@ -193,14 +206,16 @@ func (a *App) handleIncomingURL(raw string) {
 // useLaunchURL applies a URL passed on the command line at launch.
 func (a *App) useLaunchURL(raw string) {
 	raw = a.rewriteIncoming(raw)
-	if raw == "" {
+	if raw == "" || !a.rememberIncoming(raw) {
 		return
 	}
+	act := a.incomingAction(raw)
+	log.Printf("mypack-runtime: launch url host=%s -> %s", hostOf(raw), act)
 	if a.group != nil {
 		a.pendingIncoming = raw
 		return
 	}
-	switch a.incomingAction(raw) {
+	switch act {
 	case navigation.Internal:
 		a.startURL = raw
 	case navigation.External:
