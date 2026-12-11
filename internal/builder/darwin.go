@@ -58,6 +58,14 @@ func (j *job) infoPlist() []byte {
 	if c.Window.EffectiveMode() == config.ModeMenuBar && config.RuntimeAtLeast(c.Runtime.Version, menuBarRuntime) {
 		d["LSUIElement"] = true
 	}
+	if scheme := config.URLScheme(c.App.Identifier); scheme != "" {
+		d["CFBundleURLTypes"] = []any{
+			map[string]any{
+				"CFBundleURLName":    c.App.Identifier,
+				"CFBundleURLSchemes": []any{scheme},
+			},
+		}
+	}
 	return writePlist(d)
 }
 

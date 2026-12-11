@@ -1246,6 +1246,17 @@ func SuggestIdentifier(name string, src Source) string {
 	return "app.mypack." + slug
 }
 
+// URLScheme is the custom URL scheme a built app registers, derived from
+// its identifier so two builds of the same site do not collide
+// (app.mypack.com.x → app-mypack-com-x). Empty when identifier is invalid.
+func URLScheme(identifier string) string {
+	id := strings.ToLower(strings.TrimSpace(identifier))
+	if !identRe.MatchString(id) {
+		return ""
+	}
+	return strings.ReplaceAll(id, ".", "-")
+}
+
 // Slug lowercases and keeps [a-z0-9-].
 func Slug(s string) string {
 	var b strings.Builder

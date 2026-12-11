@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"mypack.dev/mypack/internal/icons"
+	"mypack.dev/mypack/pkg/config"
 )
 
 // desktopTemplate is the portable .desktop file. __INSTALL_DIR__ is replaced
@@ -25,16 +26,20 @@ import (
 // window class from os.Executable(), so "Linear" would not match "linear"
 // and the dock would show an empty tile.
 func (j *job) desktopFile(exec, icon string) []byte {
+	mime := ""
+	if scheme := config.URLScheme(j.cfg.App.Identifier); scheme != "" {
+		mime = "MimeType=x-scheme-handler/" + scheme + ";\n"
+	}
 	return []byte(fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Version=1.0
 Name=%s
-Exec="%s"
+Exec="%s" %%u
 Icon=%s
 Terminal=false
 Categories=Network;
 StartupWMClass=%s
-`, j.cfg.App.Name, exec, icon, j.slug))
+%s`, j.cfg.App.Name, exec, icon, j.slug, mime))
 }
 
 func (j *job) customizeLinux() error {

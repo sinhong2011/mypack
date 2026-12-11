@@ -563,6 +563,13 @@ func TestDesktopStartupWMClassMatchesExecutable(t *testing.T) {
 	if strings.Contains(got, "StartupWMClass=Cool Site") {
 		t.Fatalf("must not use the display name:\n%s", got)
 	}
+	if !strings.Contains(got, `Exec="/opt/cool-site/cool-site" %u`) {
+		t.Fatalf("Exec must accept a URL argument:\n%s", got)
+	}
+	scheme := config.URLScheme(j.cfg.App.Identifier)
+	if scheme == "" || !strings.Contains(got, "MimeType=x-scheme-handler/"+scheme+";") {
+		t.Fatalf("desktop file must claim the app URL scheme %q:\n%s", scheme, got)
+	}
 }
 
 func keys(m map[string][]byte) []string {
@@ -743,6 +750,21 @@ func TestHashArtifactDeterministic(t *testing.T) {
 	os.WriteFile(filepath.Join(d, "a", "f"), []byte("changed"), 0o644)
 	if h3, _, _ := hashArtifact(context.Background(), d); h3 == h1 {
 		t.Fatal("hash must change with content")
+	}
+}
+
+func TestInfoPlistURLScheme(t *testing.T) {
+	cfg := config.New("X", config.Source{Type: config.SourceURL, Value: "https://x.com"}, config.Target{OS: "darwin", Arch: "arm64"})
+	plist := string((&job{cfg: cfg, name: "X"}).infoPlist())
+	if !strings.Contains(plist, "<key>CFBundleURLTypes</key>") {
+		t.Fatal("built apps must declare a URL scheme")
+	}
+	scheme := config.URLScheme(cfg.App.Identifier)
+	if scheme == "" || !strings.Contains(plist, "<string>"+scheme+"</string>") {
+		t.Fatalf("scheme %q missing from:\n%s", scheme, plist)
+	}
+	if !strings.Contains(plist, "<string>"+cfg.App.Identifier+"</string>") {
+		t.Fatal("CFBundleURLName should be the identifier")
 	}
 }
 

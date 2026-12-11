@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"time"
 
 	"mypack.dev/mypack/runtime/navigation"
 	"mypack.dev/mypack/runtime/routing"
@@ -132,7 +133,7 @@ func (a *App) decorateContextMenu(p *mygo.Page, e *mygo.ContextMenuEvent) {
 // open it in the main window when it belongs to this app, else in the
 // browser. It is never routed on to a third app (no hand-off loops).
 func (a *App) incomingAction(raw string) navigation.Action {
-	if !isWebURL(raw) || a.policy == nil {
+	if !incomingOK(raw, a.policy) {
 		return navigation.Block
 	}
 	// Treated as a user click: the user followed a link in another app.
@@ -144,13 +145,35 @@ func (a *App) incomingAction(raw string) navigation.Action {
 	}
 }
 
+// rememberIncoming is true the first time raw is seen in a one-second
+// window. macOS may deliver the same launch URL as argv and as OnOpenURL.
+func (a *App) rememberIncoming(raw string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if raw == a.lastIncoming && time.Since(a.lastIncomingAt) < time.Second {
+		return false
+	}
+	a.lastIncoming, a.lastIncomingAt = raw, time.Now()
+	return true
+}
+
 // handleIncomingURL receives a URL from OnOpenURL / a second instance.
 func (a *App) handleIncomingURL(raw string) {
+	raw = a.rewriteIncoming(raw)
+	if raw == "" || !a.rememberIncoming(raw) {
+		return
+	}
 	if a.group != nil {
 		a.mu.Lock()
 		started := a.started
+		if !started {
+			a.pendingIncoming = raw
+		}
 		a.mu.Unlock()
 		if started && a.group.handleIncoming(raw) {
+			return
+		}
+		if !started {
 			return
 		}
 	}
@@ -182,7 +205,17 @@ func (a *App) handleIncomingURL(raw string) {
 
 // useLaunchURL applies a URL passed on the command line at launch.
 func (a *App) useLaunchURL(raw string) {
-	switch a.incomingAction(raw) {
+	raw = a.rewriteIncoming(raw)
+	if raw == "" || !a.rememberIncoming(raw) {
+		return
+	}
+	act := a.incomingAction(raw)
+	log.Printf("mypack-runtime: launch url host=%s -> %s", hostOf(raw), act)
+	if a.group != nil {
+		a.pendingIncoming = raw
+		return
+	}
+	switch act {
 	case navigation.Internal:
 		a.startURL = raw
 	case navigation.External:

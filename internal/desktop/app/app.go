@@ -108,6 +108,10 @@ type App struct {
 
 	toasts []toastReq
 
+	pendingInput string // mypack:// (or file) received before the window existed
+	lastInput    string // last applied deep link, to ignore a duplicate delivery
+	lastInputAt  time.Time
+
 	catalogBusy bool     // Discover's refresh is fetching the catalog
 	ext         extState // Extensions: installed userscripts and the hub
 
@@ -182,6 +186,7 @@ func Run(svc appservice.Service) error {
 	if id := showProjectArg(os.Args[1:]); id != "" {
 		a.section, a.projectID = secProject, id
 	}
+	a.takeLaunchURL(os.Args[1:])
 
 	// Load settings synchronously so the first frame has the right
 	// language and appearance.
@@ -198,7 +203,13 @@ func Run(svc appservice.Service) error {
 	}
 	mygo.App.OnSecondInstance(func(args []string, wd string) {
 		if id := showProjectArg(args); id != "" && a.win != nil {
-			a.win.Update(func() { a.openProject(id, 0) })
+			a.win.Update(func() { a.openProject(id, 0); a.showWindow() })
+			return
+		}
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "mypack://") {
+				return // OnOpenURL (deliverArgs) handles the deep link
+			}
 		}
 		a.showWindow()
 	})
@@ -257,6 +268,7 @@ func Run(svc appservice.Service) error {
 		a.syncTray()
 		a.syncLauncherShortcut()
 		a.startUpdates()
+		a.drainPendingInput()
 		if isFake() && os.Getenv("MYPACK_FAKE_FLYOUT") == "1" {
 			// Demo/screenshots: open the menu bar flyout once loaded.
 			time.AfterFunc(7*time.Second, func() { mygo.RunOnMain(a.toggleFlyout) })
@@ -671,30 +683,6 @@ func (a *App) openProject(id string, tab int) {
 	a.ui.ProjectID = id
 	a.ui.save()
 	a.bump()
-}
-
-// openExternalInput handles a URL/file given by the OS (open-with, deep link).
-func (a *App) openExternalInput(s string) {
-	if a.win == nil {
-		return
-	}
-	if id, ok := strings.CutPrefix(s, "mypack://project/"); ok {
-		if validID(id) {
-			a.win.Update(func() { a.openProject(id, 0); a.showWindow() })
-		}
-		return
-	}
-	if s == "mypack://library" || s == "mypack://" {
-		a.win.Update(func() { a.nav(secLibrary); a.showWindow() })
-		return
-	}
-	a.win.Update(func() {
-		s = strings.TrimPrefix(s, "mypack://create?url=")
-		a.create.reset(a.host)
-		a.create.setInput(s)
-		a.nav(secCreate)
-		a.showWindow()
-	})
 }
 
 // isFake reports whether we're running against the demo service.

@@ -30,12 +30,15 @@ type App struct {
 	policy   *navigation.Policy
 	state    *Store
 
-	session  *mygo.Session
-	site     *Site
-	blocking *mygo.ContentRules // webview.blocking, compiled at launch (nil = none)
-	home     string             // URL "Home" and new windows load
-	startURL string             // URL the first window loads
-	preload  string
+	session         *mygo.Session
+	site            *Site
+	blocking        *mygo.ContentRules // webview.blocking, compiled at launch (nil = none)
+	home            string             // URL "Home" and new windows load
+	startURL        string             // URL the first window loads
+	pendingIncoming string             // group deeplink queued until the window exists
+	lastIncoming    string             // rewritten URL last accepted from argv / OnOpenURL
+	lastIncomingAt  time.Time
+	preload         string
 
 	userScripts []inject.UserScript // installed userscripts that run in this app
 	extRunning  map[string]bool     // ids of the extensions loaded at launch
@@ -157,14 +160,21 @@ func (a *App) Run() error {
 
 	// Links other MyPack apps (or the Builder) hand to this app: macOS
 	// delivers them as open-URL events, Windows/Linux as arguments. Register
-	// before Run to receive the URL the app was launched with.
+	// before Run to receive the URL the app was launched with. The per-app
+	// scheme (Info.plist / .desktop) is also registered at runtime so
+	// Windows and portable Linux builds can be opened by it.
+	if scheme := config.URLScheme(cfg.App.Identifier); scheme != "" {
+		if err := mygo.App.RegisterURLScheme(scheme); err != nil {
+			log.Printf("mypack-runtime: URL scheme %s: %v", scheme, err)
+		}
+	}
 	mygo.App.OnOpenURL(a.handleIncomingURL)
 	if !cfg.Window.MultiInstance {
 		if !mygo.App.RequestSingleInstanceLock() {
 			return nil // a running instance was asked to show itself
 		}
 		mygo.App.OnSecondInstance(func(args []string, _ string) {
-			if u := firstWebURL(args); u != "" {
+			if u := a.firstIncomingArg(args); u != "" {
 				a.handleIncomingURL(u)
 				return
 			}
@@ -205,7 +215,7 @@ func (a *App) Run() error {
 	mygo.BindAs("mypack", a.bridge)
 	a.userScripts = a.loadUserScripts(profile)
 	a.preload = a.buildPreload()
-	if u := firstWebURL(os.Args[1:]); u != "" {
+	if u := a.firstIncomingArg(os.Args[1:]); u != "" {
 		a.useLaunchURL(u)
 	}
 
@@ -536,6 +546,7 @@ func (a *App) start() {
 	if a.menuBarMode() {
 		if a.startMenuBar(startURL) {
 			a.registerGlobalShortcut()
+			a.applyPendingIncoming()
 			return
 		}
 		// No icon could be made: be a normal app, with a Dock icon.
@@ -547,6 +558,7 @@ func (a *App) start() {
 	a.main = w
 	a.mu.Unlock()
 	a.attachMain(w, p)
+	a.applyPendingIncoming()
 
 	a.applyStartLayout(w)
 

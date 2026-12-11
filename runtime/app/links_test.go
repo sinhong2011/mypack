@@ -215,4 +215,60 @@ func TestFirstWebURL(t *testing.T) {
 	if got := redactArgs([]string{"-a", "/A.app", "https://x.example/private?q=1"}, "https://x.example/private?q=1"); !reflect.DeepEqual(got, "-a /A.app <url:x.example>") {
 		t.Fatalf("redact = %q", got)
 	}
+	a := testApp(t, "")
+	a.cfg.App.Identifier = "app.mypack.com.x"
+	if got := a.firstIncomingArg([]string{"-psn_0_1", "app-mypack-com-x://i/status/1"}); got != "app-mypack-com-x://i/status/1" {
+		t.Fatalf("custom scheme: %q", got)
+	}
+}
+
+func TestResolveAppURL(t *testing.T) {
+	origin := "https://x.com/"
+	hosts := []string{"x.com"}
+	cases := []struct{ in, want string }{
+		{"app-mypack-com-x://i/status/2121065072604962960", "https://x.com/i/status/2121065072604962960"},
+		{"app-mypack-com-x:///i/status/1", "https://x.com/i/status/1"},
+		{"app-mypack-com-x://x.com/i/status/1", "https://x.com/i/status/1"},
+		{"app-mypack-com-x://www.x.com/home", "https://www.x.com/home"},
+		{"app-mypack-com-x://search?q=hi", "https://x.com/search?q=hi"},
+		{"app-mypack-com-x://evil.com/phish", "https://x.com/evil.com/phish"},
+	}
+	for _, c := range cases {
+		got, ok := resolveAppURL(c.in, origin, hosts)
+		if !ok || got != c.want {
+			t.Errorf("resolveAppURL(%q) = %q %v, want %q", c.in, got, ok, c.want)
+		}
+	}
+	if _, ok := resolveAppURL("app-x://inbox", "mypack://localhost/", hosts); ok {
+		t.Fatal("non-web origins must not resolve")
+	}
+}
+
+func TestHandleIncomingCustomScheme(t *testing.T) {
+	a := testApp(t, "")
+	a.cfg.App.Identifier = "app.mypack.com.x"
+	a.home = "https://self.example/"
+	a.handleIncomingURL("app-mypack-com-x://inbox?q=1")
+	if a.startURL != "https://self.example/inbox?q=1" {
+		t.Fatalf("startURL = %q", a.startURL)
+	}
+	a.handleIncomingURL("javascript:alert(1)")
+	if a.startURL != "https://self.example/inbox?q=1" {
+		t.Fatalf("javascript must not replace startURL: %q", a.startURL)
+	}
+}
+
+func TestIncomingDebouncesDuplicateLaunch(t *testing.T) {
+	a := testApp(t, "")
+	a.cfg.App.Identifier = "app.mypack.com.x"
+	a.home = "https://self.example/"
+	a.useLaunchURL("app-mypack-com-x://inbox")
+	if a.startURL != "https://self.example/inbox" {
+		t.Fatalf("launch: %q", a.startURL)
+	}
+	a.startURL = "https://self.example/"
+	a.handleIncomingURL("app-mypack-com-x://inbox")
+	if a.startURL != "https://self.example/" {
+		t.Fatalf("duplicate OnOpenURL replaced startURL: %q", a.startURL)
+	}
 }

@@ -94,6 +94,11 @@ type Service interface {
 	InstallAndOpen(ctx context.Context, req InstallRequest) (domain.Installation, error)
 	ListInstallations(ctx context.Context) ([]domain.Installation, error)
 	OpenInstallation(ctx context.Context, id string) error
+	// OpenAppURL opens an installed app at rawURL. identifier selects a
+	// specific app (mypack://app/<identifier>?url=); empty identifier
+	// picks the app that owns rawURL's host (mypack://open?url=).
+	// NOT_FOUND means no installed app owns the host (offer to create one).
+	OpenAppURL(ctx context.Context, identifier, rawURL string) error
 	// OpenArtifact launches a built artifact in place, without installing
 	// it (Library › Open on a project that was built but not installed).
 	OpenArtifact(ctx context.Context, artifactID string) error
