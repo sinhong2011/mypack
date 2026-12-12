@@ -1,0 +1,85 @@
+Package: mypack
+Architecture: arm64
+Version: 0.10.0
+Priority: optional
+Section: utils
+Maintainer: MyPack
+Installed-Size: 37884
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+Filename: pool/main/m/mypack/mypack_0.10.0_arm64.deb
+Size: 24661020
+MD5sum: 34cebf8f90ee852c49a999f66d1af5af
+SHA1: 2ce62da472ddbc85b492489e3898dbba236d663d
+SHA256: 2bab0f9ce3d71c33f77739eddc054e02ad76d591bae8caedd6aa6d22dbef7b81
+SHA512: c11fa5bf63b7d89a2f918a0f1b045d1c9b621ab507de1e80067b520ab60605dcc47bbcc8a16aaaad6f623a97e451cccae4b76dc43862a8dc6cbc5a5f70d5a9c4
+Description: Turn any website or local HTML project into a native desktop app
+ MyPack is a desktop application.
+
+Package: mypack
+Architecture: arm64
+Version: 0.11.0
+Priority: optional
+Section: utils
+Maintainer: MyPack
+Installed-Size: 37915
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+Filename: pool/main/m/mypack/mypack_0.11.0_arm64.deb
+Size: 24706598
+MD5sum: faae9bf3077a84d5d96bd1e6a85e5691
+SHA1: 83ec1ab023a8c283a2b82b315ea8ef2dad12997e
+SHA256: f53125922d7ae2e60383075fd30b43c9db2a4d170d623363f9c9580ceed5ecb3
+SHA512: 4d0a0d71930165a9d8dee45984abddf0291c6c8a8573f9b98c12208fb89e529dfb343820d36bb94d63d7f27274d2aa787f2bea359e563a46b17ad431b3e1d05b
+Description: Turn any website or local HTML project into a native desktop app
+ MyPack is a desktop application.
+
+Package: mypack
+Architecture: arm64
+Version: 0.11.1
+Priority: optional
+Section: utils
+Maintainer: MyPack
+Installed-Size: 37915
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+Filename: pool/main/m/mypack/mypack_0.11.1_arm64.deb
+Size: 24708784
+MD5sum: 87b754f2bc680e713c12ffdb8d385e80
+SHA1: a828a44c8b35ece260de67cc2ec6c7c8ac9012a7
+SHA256: 89278a82a52acb445aba443a224329a59904ac4a06b5aefce1a844e66ffa44f3
+SHA512: 6556911691542509d09fd182fff2f537d9063c2b0cbc131cda77b5a9792360cc2154efb93ecc007aca081dde3edee23670c296bf090df3554ca047a633805b05
+Description: Turn any website or local HTML project into a native desktop app
+ MyPack is a desktop application.
+
+Package: mypack
+Architecture: arm64
+Version: 0.11.2
+Priority: optional
+Section: utils
+Maintainer: MyPack
+Installed-Size: 37915
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+Filename: pool/main/m/mypack/mypack_0.11.2_arm64.deb
+Size: 24708174
+MD5sum: c1f88ea71458d66906b9807b7fd61ee6
+SHA1: 1285091a243df1b85c93be1918c9f47ae1467414
+SHA256: 767def191dd71de65e246982b4111829ef6415866c1b3bada775b33207066284
+SHA512: 6149f2f741daea8f9876dbae41d87521601d305ee6aa14932cbf3f7fe1736bbf03e288feb60c716ac141b0bf7445a1946888b1f2d489148ef4d5cdc0328b5bfd
+Description: Turn any website or local HTML project into a native desktop app
+ MyPack is a desktop application.
+
+Package: mypack
+Architecture: arm64
+Version: 0.12.0
+Priority: optional
+Section: utils
+Maintainer: MyPack
+Installed-Size: 37922
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+Filename: pool/main/m/mypack/mypack_0.12.0_arm64.deb
+Size: 24722208
+MD5sum: b21ba4b2410c1a73b2b2da5a1c0664e1
+SHA1: 8ea7dd36840c2b8117e84bbcb73eb7bc8e1b9ce1
+SHA256: d6fb8232491f1600f56b0edb4a2bf91bd361349b232a05b674ac4c1995f546dd
+SHA512: 8f1ea7b36c20b052e8f99a57fa2e48491a18eeda48e59fc6813b309e9b645c136735fe0d0340980039cf05cf5970bae95ea25a07274a2ace268a938f7d28a7fb
+Description: Turn any website or local HTML project into a native desktop app
+ MyPack is a desktop application.
+
