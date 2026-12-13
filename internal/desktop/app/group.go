@@ -222,37 +222,35 @@ func (a *App) pickName(i int) string {
 	return name
 }
 
+// groupSheet is the New Group sheet. It is mounted with the window, closed,
+// and opens when New Group… is clicked: sheetFor watches that flag. The
+// sites and the footer follow later changes (a site added, a name typed);
+// the name field stays put so typing in it does not rebuild the sheet.
 func (a *App) groupSheet() {
-	d := &a.dlg.group
-	if !d.open {
-		return
-	}
-	p := design.Of()
-	openSig := ui.NewSignal(true)
-	ui.Watch(openSig.Get, func(v, _ bool) {
-		if !v && d.open {
-			d.open = false
-			a.bump()
-		}
-	})
-	nameEmpty := ui.NewSignal(strings.TrimSpace(d.name) == "")
-	kit.Sheet(openSig, 540, func() {
+	a.sheetFor(func() bool { return a.dlg.group.open }, func(v bool) { a.dlg.group.open = v }, 540, func() {
+		d := &a.dlg.group
+		p := design.Of()
+		nameEmpty := ui.NewSignal(strings.TrimSpace(d.name) == "")
 		kit.SheetHeader(T("group.title"), nil)
 		ui.Column().Style(style.Gap(14)).Children(func() {
 			ui.Text(T("group.body")).Style(style.FontSize(design.FontBody), style.TextColor(p.TextSecondary), style.LineHeight(1.45))
 			kit.TextField(&d.name, T("group.name"), kit.FieldOpts{Placeholder: T("group.defaultName")}).Key("g-name").OnChange(func() {
 				nameEmpty.Set(strings.TrimSpace(d.name) == "")
 			})
-			a.groupPicked(p)
-			a.groupSources(p)
-			if d.err != "" {
-				ui.Text(d.err).Style(style.FontSize(design.FontCaption), style.TextColor(p.Danger))
-			}
 			ui.Dynamic(func() {
+				a.rev.Get()
+				a.groupPicked(p)
+				a.groupSources(p)
+				if d.err != "" {
+					ui.Text(d.err).Style(style.FontSize(design.FontCaption), style.TextColor(p.Danger))
+				}
+			})
+			ui.Dynamic(func() {
+				a.rev.Get()
 				kit.SheetFooter(
 					T("common.cancel"), T("group.create"), kit.Primary, d.busy,
 					len(d.picked) < config.MinGroupMembers || nameEmpty.Get(),
-					func() { d.open = false; openSig.Set(false); a.bump() },
+					func() { d.open = false; a.bump() },
 					func() { a.createGroup() },
 				)
 			})
