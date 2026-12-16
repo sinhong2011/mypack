@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -34,6 +35,12 @@ import (
 // little bounce (0.2), the closing an ease-out (1 - (1 - t)^6), both about
 // 350 ms; the page behind goes to 97% and 30% opacity on the same spring.
 // With Reduce Motion everything jumps to its end.
+//
+// The glanced page is a hole until it paints: the web view punches through
+// the card, and nothing has drawn there yet. Until it has, the card is
+// frosted glass — a milky wash, a pane of glass, a light drifting across —
+// and once the page has painted the glass clears, the light sweeping
+// through as it goes.
 
 const (
 	glanceBackScale   = 0.97
@@ -45,7 +52,29 @@ const (
 	glanceRadius      = 10
 	glanceButton      = 34
 	glanceRecentClick = 2 * time.Second
+	glanceFrostDelay  = 120 * time.Millisecond // let the page paint under the glass
+	glanceFrostTime   = 720 * time.Millisecond // the glass clearing
+	glanceFrostWait   = 8 * time.Second        // a page that never finishes still appears
+	glanceSheenTime   = 2800 * time.Millisecond
 )
+
+// glanceFrostEase leaves the glass where it is, then lets it clear:
+// almost still for the first stretch, then an ease-out.
+func glanceFrostEase(t float32) float32 {
+	const hold = 0.28
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	if t < hold {
+		return t * (0.08 / hold)
+	}
+	u := (t - hold) / (1 - hold)
+	u = 1 - (1-u)*(1-u)*(1-u)
+	return 0.08 + u*0.92
+}
 
 // glanceRect is a box in the page area's DIPs.
 type glanceRect struct{ X, Y, W, H float32 }
@@ -141,13 +170,15 @@ type glance struct {
 	// in it, and expand makes the glance the page.
 	host glanceHost
 
-	phase  *ui.Signal[int]
-	gen    *ui.Signal[int] // a new glance restarts the motion
-	view   *ui.Signal[*mygo.WebView]
-	url    *ui.Signal[string]
-	from   *ui.Signal[glanceRect] // the link
-	tint   *ui.Signal[shellTint]  // the glanced page's background, once sampled
-	copied *ui.Signal[bool]
+	phase   *ui.Signal[int]
+	gen     *ui.Signal[int] // a new glance restarts the motion
+	view    *ui.Signal[*mygo.WebView]
+	url     *ui.Signal[string]
+	from    *ui.Signal[glanceRect] // the link
+	tint    *ui.Signal[shellTint]  // the glanced page's background, once sampled
+	copied  *ui.Signal[bool]
+	ready   *ui.Signal[bool] // the glanced page has painted; the frost may clear
+	loadGen int              // the navigation the frost is waiting on (main thread)
 
 	page  *mygo.Page
 	owner *mygo.Page // the page the glance was opened from
@@ -191,6 +222,7 @@ func (a *App) newGlance(w *mygo.Window, host glanceHost) *glance {
 		from:    ui.NewSignal(glanceRect{}),
 		tint:    ui.NewSignal(shellTint{}),
 		copied:  ui.NewSignal(false),
+		ready:   ui.NewSignal(false),
 		adopted: map[*mygo.Page]bool{},
 	}
 	a.mu.Lock()
@@ -316,9 +348,12 @@ func (g *glance) open(owner *mygo.Page, url string, from glanceRect) {
 		return
 	}
 	if owner != nil && owner == g.page && g.phase.Peek() == glanceOpen {
-		// A glance from the glance: it goes there.
+		// A glance from the glance: it goes there. The page blanks while
+		// the next one loads, so the frost comes back over it.
+		g.holdFrost()
 		if err := g.page.LoadURL(url); err != nil {
 			log.Printf("mypack-runtime: glance: %v", err)
+			g.ready.Set(true)
 		}
 		g.url.Set(url)
 		return
@@ -326,9 +361,11 @@ func (g *glance) open(owner *mygo.Page, url string, from glanceRect) {
 	if g.view.Peek() != nil {
 		g.drop() // a glance closing, or another one: the new one takes its place
 	}
+	g.holdFrost()
 	v, err := g.newView(url)
 	if err != nil {
 		log.Printf("mypack-runtime: glance: %v", err)
+		g.ready.Set(true)
 		g.a.openLink(url)
 		return
 	}
@@ -374,6 +411,9 @@ func (g *glance) newView(url string) (*mygo.WebView, error) {
 		return nil, err
 	}
 	p := v.Page()
+	g.mu.Lock()
+	g.glancePage = p
+	g.mu.Unlock()
 	p.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if g.isAdopted(p) {
 			return // the host's own handlers decide now
@@ -387,13 +427,23 @@ func (g *glance) newView(url string) (*mygo.WebView, error) {
 		}
 	})
 	p.OnDidNavigate(func(u string) {
-		if !g.isAdopted(p) {
-			g.win.Update(func() {
-				if g.page == p {
-					g.url.Set(u)
-				}
-			})
+		if g.isAdopted(p) {
+			return
 		}
+		g.win.Update(func() {
+			if g.page != p && !g.isGlancePage(p) {
+				return
+			}
+			g.url.Set(u)
+			// A new document blanks the card again.
+			g.holdFrost()
+		})
+	})
+	p.OnDidFinishLoad(func() {
+		if g.isAdopted(p) {
+			return
+		}
+		g.releaseFrost(p)
 	})
 	sample := func() {
 		go func() {
@@ -412,6 +462,20 @@ func (g *glance) newView(url string) (*mygo.WebView, error) {
 	}
 	p.OnDOMReady(sample)
 	p.OnDidFinishLoad(sample)
+	// A page that finished before the handlers were in place (a cached
+	// document, during NewWebView) never fires them. Its readyState
+	// still says so.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+		v, err := p.EvalContext(ctx, `(function(){return document.readyState==="complete"?String(location.href):""})()`)
+		s, _ := v.(string)
+		// about:blank is the empty document a view starts on, not the page.
+		if err != nil || s == "" || s == "about:blank" {
+			return
+		}
+		g.releaseFrost(p)
+	}()
 	p.SetWindowOpenHandler(a.onWindowOpen)
 	p.SetPermissionHandler(a.onPermission)
 	p.SetAuthHandler(func(req mygo.AuthRequest) mygo.AuthResponse { return a.onAuth(g.win, req) })
@@ -422,6 +486,55 @@ func (g *glance) isAdopted(p *mygo.Page) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.adopted[p]
+}
+
+// isGlancePage reports whether p is the page the frost belongs to. Main
+// thread. glancePage is set as the view is made, before open stores page.
+func (g *glance) isGlancePage(p *mygo.Page) bool {
+	if p == nil {
+		return false
+	}
+	if g.page == p {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.glancePage == p
+}
+
+// holdFrost covers the card until this navigation paints. A later one
+// cancels the wait. Main thread.
+func (g *glance) holdFrost() {
+	g.loadGen++
+	gen := g.loadGen
+	g.ready.Set(false)
+	time.AfterFunc(glanceFrostWait, func() {
+		g.win.Update(func() {
+			if g.loadGen == gen {
+				g.ready.Set(true)
+			}
+		})
+	})
+}
+
+// releaseFrost lets the glass clear once p has finished loading and had
+// a beat to paint, unless a newer navigation is the one showing. Any
+// goroutine.
+func (g *glance) releaseFrost(p *mygo.Page) {
+	g.win.Update(func() {
+		if g.isAdopted(p) || !g.isGlancePage(p) {
+			return
+		}
+		gen := g.loadGen
+		time.AfterFunc(glanceFrostDelay, func() {
+			g.win.Update(func() {
+				if g.loadGen != gen || g.isAdopted(p) || !g.isGlancePage(p) {
+					return
+				}
+				g.ready.Set(true)
+			})
+		})
+	})
 }
 
 // close sends the glance back into its link. Main thread.
@@ -541,6 +654,9 @@ func (g *glance) draw(el ui.Element, page func()) {
 	exAnim := ui.NewAnimated(0, ui.Animation{})
 	btnAnim := ui.NewAnimated(0, ui.Animation{})
 	fadeAnim := ui.NewAnimated(0, ui.Animation{})
+	frost := ui.NewAnimated(1, ui.Animation{})
+	sheen := ui.NewAnimated(0, ui.Animation{})
+	g.watchFrost(c, frost, sheen)
 
 	type glancePhaseState struct {
 		phase int
@@ -806,8 +922,13 @@ func (g *glance) draw(el ui.Element, page func()) {
 			}
 		})
 
-		ui.Show(func() bool { return fadeAnim.Get() < 0.999 }, func() {
-			// The page fades in (and out) under the card's colour.
+		g.drawFrost(c, placeAttr, frost, sheen, cardBg, func() float32 { return geom.Get().radius }, func() float32 { return geom.Get().rest.H })
+
+		ui.Show(func() bool {
+			// Opening keeps the frost over the hole. Closing and expanding
+			// lay the card's colour over the page as it leaves.
+			return g.phase.Get() != glanceOpen && fadeAnim.Get() < 0.999
+		}, func() {
 			ui.Box().Key("gl-veil").Style(
 				placeAttr,
 				style.Background(func() style.Color {
@@ -818,6 +939,159 @@ func (g *glance) draw(el ui.Element, page func()) {
 
 		ui.Show(func() bool { return btnAnim.Get() > 0.01 }, func() {
 			g.drawButtons(btnAnim, func() glanceRect { return geom.Get().rest }, areaRect)
+		})
+	})
+}
+
+// watchFrost keeps the glass over the card until the page has painted,
+// then lets it clear. The light across it loops while it waits and
+// sweeps once as the glass goes.
+func (g *glance) watchFrost(c *ui.Context, frost, sheen *ui.Animated) {
+	reveal := ui.Animation{Duration: glanceFrostTime, Ease: glanceFrostEase, NonMotion: true}
+	sweep := ui.Animation{Duration: glanceFrostTime, Ease: ui.EaseInOut, NonMotion: true}
+	drift := ui.Animation{Duration: glanceSheenTime, Ease: ui.EaseInOut, NonMotion: true}
+	back := ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	quiet := func() bool {
+		return c.Preferences().ReduceMotion || g.motion().off
+	}
+	startSheen := func(a ui.Animation) {
+		if quiet() {
+			sheen.Jump(0)
+			return
+		}
+		sheen.Jump(0)
+		sheen.Animate(1, a)
+	}
+	type frostState struct {
+		phase int
+		gen   int
+		ready bool
+	}
+	ui.Watch(func() frostState {
+		return frostState{g.phase.Get(), g.gen.Get(), g.ready.Get()}
+	}, func(cur, prev frostState) {
+		if cur.phase != glanceOpen {
+			if cur.phase == glanceIdle {
+				frost.Jump(1)
+				sheen.Jump(0)
+			}
+			return
+		}
+		fresh := cur.gen != prev.gen || prev.phase != glanceOpen
+		if fresh {
+			frost.Jump(1)
+		}
+		if !cur.ready {
+			if !fresh && frost.Peek() < 0.999 {
+				frost.Animate(1, back)
+			}
+			if fresh || prev.ready {
+				startSheen(drift)
+			}
+			return
+		}
+		if g.motion().off {
+			frost.Jump(0)
+			sheen.Jump(0)
+			return
+		}
+		if fresh || !prev.ready {
+			if !c.Preferences().ReduceMotion {
+				startSheen(sweep)
+			}
+			frost.Animate(0, reveal)
+		}
+	})
+	// The drift ends at the bottom of the card; run it again while the
+	// page is still loading.
+	ui.Watch(func() bool {
+		if g.phase.Get() != glanceOpen || g.ready.Get() || !sheen.Settled() || sheen.Get() < 1 {
+			return false
+		}
+		return !quiet()
+	}, func(loop, _ bool) {
+		if !loop {
+			return
+		}
+		sheen.Jump(0)
+		sheen.Animate(1, drift)
+	})
+}
+
+// drawFrost paints the frosted glass over the card: an opaque wash, so
+// the unloaded page is not a hole, a light from above, the glass, and a
+// soft band that travels across it. The whole pane fades once the page
+// has painted. It takes no pointer, so the page and the click beside
+// the card do.
+func (g *glance) drawFrost(c *ui.Context, place style.Attr, frost, sheen *ui.Animated, wash func() style.Color, radius, span func() float32) {
+	ui.Show(func() bool { return frost.Get() > 0.01 }, func() {
+		pane := ui.Box().Key("gl-frost").Style(
+			place,
+			style.Overflow(style.Clip),
+			ui.LiveOpacity(frost),
+		).IgnoreInput(true).AccessHidden(true)
+		pane.Children(func() {
+			ui.Box().Key("gl-frost-wash").Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Background(func() style.Color {
+					// A little off the page's own colour, so the light
+					// travelling across the glass has something to catch.
+					base := c.Theme().Resolve(wash())
+					if c.Theme().Dark {
+						return withAlpha(base.Mix(style.RGB(34, 34, 38), 0.7), 1)
+					}
+					return withAlpha(base.Mix(style.RGB(222, 222, 226), 0.62), 1)
+				}),
+			)
+			ui.Box().Key("gl-frost-glow").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Right(0), style.Top(0),
+				style.Height(style.Percent(48)),
+				style.Blur(36),
+				style.Background(func() style.Color {
+					if c.Theme().Dark {
+						return style.RGBA(255, 255, 255, 0.08)
+					}
+					return style.RGBA(255, 255, 255, 0.42)
+				}),
+			)
+			ui.Box().Key("gl-frost-glass").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Radius(radius),
+			).Material(glass.Glass{
+				Tint:    style.RGBA(255, 255, 255, 0.18),
+				Clarity: 0.22,
+			})
+			ui.Show(func() bool {
+				if c.Preferences().ReduceMotion || g.motion().off {
+					return false
+				}
+				s := sheen.Get()
+				return s > 0.02 && s < 0.98
+			}, func() {
+				ui.Box().Key("gl-frost-sheen").Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Top(0),
+					style.Height(style.Percent(40)),
+					style.Blur(28),
+					style.Y(func() float32 {
+						h := span()
+						if h < 1 {
+							h = 1
+						}
+						// From just above the card to just below it.
+						return -0.9*h + sheen.Get()*2.05*h
+					}),
+					style.Background(func() style.Color {
+						if c.Theme().Dark {
+							return style.RGBA(255, 255, 255, 0.16)
+						}
+						return style.RGBA(255, 255, 255, 0.7)
+					}),
+				)
+			})
 		})
 	})
 }
