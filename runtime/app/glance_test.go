@@ -84,6 +84,16 @@ func TestGlanceCardWidth(t *testing.T) {
 	}
 }
 
+func TestGlanceFrostEase(t *testing.T) {
+	if glanceFrostEase(0) != 0 || glanceFrostEase(1) != 1 {
+		t.Fatalf("the frost ease rests at its ends: %v %v", glanceFrostEase(0), glanceFrostEase(1))
+	}
+	// It lingers: a quarter of the way, the glass has barely moved.
+	if got := glanceFrostEase(0.25); got > 0.1 {
+		t.Fatalf("the glass should hold before it clears, at 1/4 it is %v", got)
+	}
+}
+
 func TestGlanceMotion(t *testing.T) {
 	if m := motionOf("smooth"); m.d.Milliseconds() != 350 || m.bounce != 0.2 || m.off {
 		t.Fatalf("smooth is Zen's: %+v", m)
